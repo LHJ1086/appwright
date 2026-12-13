@@ -157,4 +157,12 @@ import Foundation
         #expect(result.outcome == .launchFailed)
         #expect(result.text.contains("sign failed"))
     }
+
+    /// The user opened an app (or something else launched) mid-run: that's not a crash in their tests.
+    @Test func aRunInterruptedByAnotherLaunchSaysToRunTestAgain() async throws {
+        let end = TestGuestEnd(kind: .interrupted, events: try TestingFixtures.data("tips-hang"), phases: Self.phases)
+        let result = try await run(end: end, calls: Calls())
+        #expect(result.outcome == .interrupted)
+        #expect(result.text == TestRunResult.interruptedText)
+    }
 }

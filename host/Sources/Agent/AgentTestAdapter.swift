@@ -8,6 +8,10 @@ final class AgentTestAdapter: TestBuilding, TestLaunching {
     typealias Guest = BuildOutcome
 
     private let model: ProjectBuildModel
+    /// The tests launch this adapter started, once the launcher has numbered it.
+    private var launchID: Int?
+    /// `terminate()` came before the launch had an ID: stop it as soon as it gets one.
+    private var stopRequested = false
 
     init(model: ProjectBuildModel) { self.model = model }
 
@@ -27,8 +31,18 @@ final class AgentTestAdapter: TestBuilding, TestLaunching {
     }
 
     func runTests(_ guest: BuildOutcome, filter: String?, onStarted: @escaping @Sendable () -> Void) async -> TestGuestEnd {
-        await model.launchTests(build: guest, filter: filter, onStarted: onStarted)
+        launchID = nil
+        stopRequested = false
+        return await model.launchTests(build: guest, filter: filter, onLaunchID: { [weak self] id in
+            guard let self else { return }
+            launchID = id
+            if stopRequested { Task { await self.model.stopTests(launchID: id) } }
+        }, onStarted: onStarted)
     }
 
-    func terminate() async { await model.stopTests() }
+    /// Stops only this adapter's tests launch, never the latest launch (which may be the user's own app).
+    func terminate() async {
+        guard let launchID else { stopRequested = true; return }
+        await model.stopTests(launchID: launchID)
+    }
 }

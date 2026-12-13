@@ -35,7 +35,7 @@ extension AgentRunner {
         switch result.outcome {
         case .buildFailed:
             return (executor.buildFailureText(result.diagnostics), true)
-        case .passed, .failed, .crashed, .timedOut, .unavailable, .launchFailed:
+        case .passed, .failed, .crashed, .timedOut, .unavailable, .launchFailed, .interrupted:
             return (result.text, false)
         }
     }

@@ -152,20 +152,21 @@ final class ProjectBuildModel {
 
     /// Runs a tests build's guest in test mode; see `GuestLauncher.launchTests`.
     func launchTests(build outcome: BuildOutcome, filter: String?,
-                     onStarted: @escaping @Sendable () -> Void) async -> TestGuestEnd {
+                     onLaunchID: @escaping (Int) -> Void, onStarted: @escaping @Sendable () -> Void) async -> TestGuestEnd {
         guard let guest = outcome.guest, let runDirectory = outcome.runDirectory.map(URL.init(fileURLWithPath:)) else {
             return TestGuestEnd(kind: .launchFailed("the tests build has no app to run"), events: nil, phases: TestLaunchPhases())
         }
         launchesInFlight += 1
         defer { launchesInFlight -= 1 }
         let end = await launcher.launchTests(guest: guest, projectID: outcome.projectID, runDirectory: runDirectory,
-                                             filter: filter, onStarted: onStarted)
+                                             filter: filter, onLaunchID: onLaunchID, onStarted: onStarted)
         appendLog("tests launch: \(end.kind)")
         return end
     }
 
-    /// Stops a running tests guest (the `test` tool's time budget ran out, or the agent was stopped).
-    func stopTests() async { _ = await launcher.stopLatestAndWait() }
+    /// Stops tests launch `launchID` (the `test` tool's time budget ran out, or the agent was stopped), and nothing else:
+    /// an app the user opened meanwhile keeps running.
+    func stopTests(launchID: Int) async { _ = await launcher.stopLaunch(launchID) }
 
     /// Launches the latest build if it succeeded and no launch has run for it yet.
     func launchLastBuild() async {

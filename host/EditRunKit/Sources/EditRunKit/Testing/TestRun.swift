@@ -66,6 +66,8 @@ public struct TestGuestEnd: Equatable, Sendable {
         case exited(code: Int32?)
         case crashed(GuestCrashSummary?)
         case launchFailed(String)
+        /// Another launch (the user opening an app, say) replaced the tests guest before it finished.
+        case interrupted
     }
     public var kind: Kind
     public var events: Data?
@@ -94,7 +96,9 @@ public struct TestRunResult: Equatable, Sendable {
         case timedOut = "timed_out"
         case buildFailed = "build_failed"
         case launchFailed = "launch_failed"
+        case interrupted
     }
+    public static let interruptedText = "Another launch interrupted the tests before they finished. Run test again."
     public var outcome: Outcome
     /// What the agent reads (empty for `buildFailed`: the caller reports diagnostics as the build tool does).
     public var text: String
@@ -194,6 +198,8 @@ public struct TestRun<Builder: TestBuilding, Launcher: TestLaunching>: Sendable 
         case _ where report.didFinish:
             // A finished run stands, whatever happened as the process went away.
             return make(report.failed == 0 ? .passed : .failed, TestResultText.render(report))
+        case .interrupted:
+            return make(.interrupted, TestRunResult.interruptedText)
         case .exited(code: 2):
             return unavailable("the test runner failed to start")
         case .crashed(let crash):
