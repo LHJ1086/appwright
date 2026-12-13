@@ -25,7 +25,7 @@ The spike also prototypes the build mode chosen below, so that GO reflects the r
 **Where tests live.** Tests go in a `Tests/` folder in the project, as plain `.swift` files using `import Testing`. A test build compiles them **into the app module**, so tests reach internal types without `@testable`. Normal runs, exports and Share Source zips leave `Tests/` out of the build. Share Source zips and project import keep the files.
 
 **`test` tool.** A new agent tool, `test(filter?: String)`.
-- It does a test build, then launches the guest in test mode. A launch flag in the P-11 style tells the bootstrap to call the Swift Testing entry point instead of the app's `main`.
+- It does a test build, then launches the guest in test mode. The test build generates the guest's `main`. When the bootstrap sets the `OSW_TEST_EVENTS` env var (a launch flag in the P-11 style), that `main` calls the Swift Testing entry point. Otherwise it runs the app's entry point, which the build renames.
 - It collects the event stream and returns a compact text block: passed and failed counts, then each failure with its test name, `file:line`, and the expectation text including the captured values.
 - The output is capped at 40 failures and 4 KB, the same budget as the log tail.
 - Crashes and hangs during tests reuse the existing crash capture and time budget. The budget is 30 s, and a timeout is reported as a failure that names the running test.
