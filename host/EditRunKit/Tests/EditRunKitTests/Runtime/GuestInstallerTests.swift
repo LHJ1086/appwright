@@ -198,4 +198,21 @@ import Foundation
     @Test func installedBundleIDsIsEmptyWithoutApplicationsFolder() {
         #expect(GuestInstaller(root: docs).installedBundleIDs().isEmpty)
     }
+
+    /// A tests build installs in its own slot: the user's app keeps its bytes and its data.
+    @Test func theTestsSlotLeavesTheAppSlotAndItsContainerUntouched() throws {
+        let installer = GuestInstaller(root: docs)
+        let appID = "studio.blackpaw.guest.hello"
+        let app = try installer.install(app: try builtApp("app"), bundleId: appID)
+        let saved = docs.appendingPathComponent("Data/Application/\(app.dataUUID)/state")
+        try Data("user data".utf8).write(to: saved)
+
+        let tests = try installer.install(app: try builtApp("tests"), bundleId: BuildMode.testsBundleID(for: appID))
+
+        #expect(tests.appURL != app.appURL)
+        #expect(tests.dataUUID != app.dataUUID)
+        #expect(try Data(contentsOf: app.appURL.appendingPathComponent("Hello")) == Data("app".utf8))
+        #expect(try Data(contentsOf: saved) == Data("user data".utf8))
+        #expect(try appInfo(app)["LCDataUUID"] as? String == app.dataUUID)
+    }
 }

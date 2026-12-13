@@ -45,6 +45,17 @@ import Foundation
         #expect(report.removedBundleIDs == ["studio.blackpaw.guest.pdeadbeef"])
     }
 
+    /// A project's tests slot (`<app>.appwright-tests`) goes with its project, and stays while the project exists.
+    @Test func sweepsTheTestsSlotOfADeletedProjectOnly() throws {
+        let live = "studio.blackpaw.guest.pa1b2c3d4", gone = "studio.blackpaw.guest.pdeadbeef"
+        try install(BuildMode.testsBundleID(for: live))
+        try install(BuildMode.testsBundleID(for: gone))
+        let report = OrphanSweep.run(installer: installer, listing: ProjectListing(projects: [project(live)]))
+        #expect(hasApp(BuildMode.testsBundleID(for: live)))
+        #expect(!hasApp(BuildMode.testsBundleID(for: gone)))
+        #expect(report.removedBundleIDs == [BuildMode.testsBundleID(for: gone)])
+    }
+
     @Test(arguments: [
         "studio.blackpaw.guest.hello", "studio.blackpaw.guest.hello.b3", "studio.blackpaw.guest.spike2a",
         "studio.blackpaw.guest.pABCDEF12",      // upper-case hex isn't a project ID

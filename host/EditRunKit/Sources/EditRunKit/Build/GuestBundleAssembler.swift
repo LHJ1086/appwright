@@ -86,6 +86,7 @@ public enum GuestBundleAssembler {
             let dir = app.appendingPathComponent("Frameworks", isDirectory: true)
             try fm.createDirectory(at: dir, withIntermediateDirectories: true)
             for framework in frameworks { try fm.copyItem(at: framework, to: dir.appendingPathComponent(framework.lastPathComponent)) }
+            try TestingEmbed.makeBundleIDsUnique(in: dir)  // installd refuses two frameworks with one ID
         }
         var info = infoPlist
         if info["CFBundleDevelopmentRegion"] == nil { info["CFBundleDevelopmentRegion"] = localization.developmentRegion }

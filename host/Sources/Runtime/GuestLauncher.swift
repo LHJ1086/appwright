@@ -285,6 +285,11 @@ final class GuestLauncher {
         // A request may have been made during the exit wait; nothing suspends between this check and the uninstall.
         if claims.hasPendingLaunch(for: projectID) { throw RemoveError.launchInProgress }
         signedBundles.remove(bundleId)
+        // The project's tests slot goes with it (absent unless the agent ran tests). First, so a missing app slot
+        // can't leave it behind.
+        let testsSlot = BuildMode.testsBundleID(for: bundleId)
+        signedBundles.remove(testsSlot)
+        _ = try? GuestInstaller(root: installRoot).uninstall(bundleId: testsSlot)
         return try GuestInstaller(root: installRoot).uninstall(bundleId: bundleId)
     }
 

@@ -303,7 +303,8 @@ struct BuildPipeline: Sendable {
                 try? fm.removeItem(at: runDir.appendingPathComponent(name))
                 try? fm.copyItem(at: work.appendingPathComponent(name), to: runDir.appendingPathComponent(name))
             }
-            let spec = GuestSpec(name: module, bundleId: project.bundleID,
+            // A tests build installs in its own slot, never over the user's app (BuildMode.testsBundleID).
+            let spec = GuestSpec(name: module, bundleId: mode.isTests ? BuildMode.testsBundleID(for: project.bundleID) : project.bundleID,
                                  displayName: "\(project.displayName) #\(buildNumber)", buildNumber: buildNumber, target: target, minOS: env.minOS)
             let packaged = BuildPhaseTimer.measure {
                 Result {

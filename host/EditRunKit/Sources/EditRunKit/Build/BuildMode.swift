@@ -17,6 +17,10 @@ public enum BuildMode: Equatable, Sendable {
     public static let filterEnvironmentKey = "OSW_TEST_FILTER"
 
     public var isTests: Bool { self == .tests }
+    /// The tests guest installs in its own slot (and data container), so a test run never replaces the user's app or
+    /// touches its data.
+    public static let testsBundleSuffix = ".appwright-tests"
+    public static func testsBundleID(for appID: String) -> String { appID + testsBundleSuffix }
 
     /// Whether `source` belongs only to a tests build: anything under `Tests/`, and the generated main.
     static func isTestOnly(_ source: URL) -> Bool {
