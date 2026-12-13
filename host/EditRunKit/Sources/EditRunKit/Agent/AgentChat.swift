@@ -405,7 +405,8 @@ public final class AgentChat {
         let waiting: AgentPause
         switch runner.phase {
         case .asking: waiting = .answer
-        case .paused, .runningApp: guard let point = runner.pausePoint else { return nil }; waiting = point
+        // `.tool` holds a resume point only while `test` runs its guest.
+        case .paused, .runningApp, .tool: guard let point = runner.pausePoint else { return nil }; waiting = point
         default: return nil
         }
         return AgentPendingRequest(index: request.index, prompt: request.prompt,

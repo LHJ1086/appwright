@@ -29,6 +29,19 @@ private final class TestProbe {
     }
 }
 
+/// Always opens, but lets the test look at the runner while it waits; `cancels` makes the wait end as cancelled.
+@MainActor
+private final class Gate: AgentForegroundGate {
+    private(set) var reasons: [AgentPauseReason] = []
+    var onWait: (() -> Void)?
+    var cancels = false
+    func waitUntilReady(for reason: AgentPauseReason) async throws {
+        reasons.append(reason)
+        onWait?()
+        if cancels { throw CancellationError() }
+    }
+}
+
 private func call(_ id: String, _ name: String, _ json: String) -> ContentBlock {
     .toolUse(id: id, name: name, input: try? JSONValue.parse(json), rawInput: json)
 }
@@ -46,13 +59,13 @@ private func results(_ message: AgentMessage?) -> [(id: String, text: String, is
 
 @MainActor
 private func makeRunner(_ steps: [ScriptedBackend.Step], probe: TestProbe?, clock: Clock = Clock(),
-                        runApp: AgentRunHandler? = nil) throws -> (AgentRunner, ScriptedBackend) {
+                        runApp: AgentRunHandler? = nil, gate: Gate? = nil) throws -> (AgentRunner, ScriptedBackend) {
     let store = ProjectStore(root: FileManager.default.temporaryDirectory.appendingPathComponent("TestTool-\(UUID().uuidString)"))
     let project = try store.create(name: "T")
     let backend = ScriptedBackend(steps)
     let executor = ProjectToolExecutor(store: store, projectID: project.id, builder: StubBuilder(), isKnownSymbol: { _ in true })
     let runner = AgentRunner(backend: backend, executor: executor, model: .opus, clock: { clock.now },
-                             runApp: runApp, test: probe?.handler)
+                             runApp: runApp, foregroundGate: gate, test: probe?.handler)
     return (runner, backend)
 }
 
@@ -112,5 +125,38 @@ private func makeRunner(_ steps: [ScriptedBackend.Step], probe: TestProbe?, cloc
         await runner.run(prompt: "x")
         let result = try #require(results(backend.requests[1].messages.last).first)
         #expect(result.text == AgentRunner.testsUnavailableHere)
+    }
+
+    /// The tests guest shows on screen like the app, so `test` waits for the foreground as `run` does, with a
+    /// checkpointed resume point that replays the call.
+    @Test func testWaitsForTheForegroundFirstAndCanResumeFromThere() async throws {
+        let gate = Gate()
+        let probe = TestProbe([])
+        let (runner, backend) = try makeRunner([tools(call("w", "write_file", #"{"name":"A.swift","contents":"x"}"#),
+                                                      call("t", "test", "{}")), done], probe: probe, gate: gate)
+        var phaseAtWait: AgentRunner.Phase?
+        var pauseAtWait: AgentPause?
+        var testsAtWait = -1
+        gate.onWait = { phaseAtWait = runner.phase; pauseAtWait = runner.pausePoint; testsAtWait = probe.filters.count }
+        await runner.run(prompt: "x")
+        #expect(gate.reasons == [.run])
+        #expect(phaseAtWait == .paused(.run))
+        #expect(testsAtWait == 0)
+        guard case .run(let id, let partial)? = pauseAtWait else { Issue.record("no resume point"); return }
+        #expect(id == "t")
+        #expect(partial.map(\.toolUseID) == ["w"])
+        #expect(probe.filters == [nil])
+        #expect(runner.pausePoint == nil)
+        #expect(results(backend.requests[1].messages.last).map(\.id) == ["w", "t"])
+    }
+
+    @Test func aCancelledForegroundWaitNeverRunsTheTests() async throws {
+        let gate = Gate()
+        gate.cancels = true
+        let probe = TestProbe([])
+        let (runner, _) = try makeRunner([tools(call("t", "test", "{}")), done], probe: probe, gate: gate)
+        await runner.run(prompt: "x")
+        #expect(probe.filters.isEmpty)
+        #expect(runner.outcome == .cancelled)
     }
 }

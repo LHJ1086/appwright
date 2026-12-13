@@ -7,10 +7,19 @@ extension AgentRunner {
     static let testsUnavailableHere = "Tests can't run here. Check the logic by reading the code, or with run."
 
     /// The `test` tool: no build needed first, and the app's last build and edit state stay as they were. Its time is
-    /// left out of the wall time like `run`'s. Nil when the request was cancelled.
-    func testTool(filter: String?) async -> (text: String, isError: Bool)? {
+    /// left out of the wall time like `run`'s. The tests guest shows on screen like the app, so it waits on the
+    /// foreground gate as `run` does, under the same resume point (a resumed request replays the `test` call).
+    /// Nil when the request was cancelled.
+    func testTool(filter: String?, callID: String, _ state: inout LoopState) async -> (text: String, isError: Bool)? {
         guard let runTests else { return (Self.testsUnavailableHere, false) }
+        pausePoint = .run(toolUseID: callID, partialResults: partialResults())
+        defer { pausePoint = nil }
+        if let foregroundGate {
+            guard await waitForForeground(foregroundGate, reason: .run, &state) else { return nil }
+        }
         phase = .tool(name: AgentTools.testName)
+        loopSnapshot = state
+        onCheckpoint(messages)
         let started = clock()
         runStartedAt = started
         let result: TestRunResult
