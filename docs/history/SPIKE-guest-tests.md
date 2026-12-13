@@ -101,7 +101,9 @@ Other numbers:
 ## Decisions
 
 - **Testing set = Testing.framework + all `_Testing_*` overlays + `lib_TestingInterop.dylib`** for the SDK fetch (the compiler needs the overlays). Guests embed only what they load.
-- **Filter at launch** (`OSW_TEST_FILTER`), so a filtered run needs no rebuild. The filter baked into `BuildMode.tests(filter:)` is only the default.
+- **Filter at launch only** (`OSW_TEST_FILTER`), so a filtered run needs no rebuild and every filter shares one build. The filter names a test or suite and is never a regex: the generated main escapes it and anchors it to whole ID components (`GuestTestMain.filterPattern(for:)`).
+- **Exit codes of a tests run:** 0 all passed, 1 a test failed, 2 the runner failed (message on stderr and an `appwrightRunnerError` record in the event stream). The main parks on `CFRunLoopRun()`, so tests can use Timers and `RunLoop.main`.
+- **A tests build doesn't record LastBuild**, so the app's last build and its "Built #N" line stay as they were.
 - **P-13** (`vendor/LiveContainer/PATCHES.md`): the request carries `oswTestEvents` and `oswTestFilter`. The bootstrap sets `OSW_TEST_EVENTS=<capture dir>/tests-events.jsonl`; the path never comes from the request. Written and compiled in the sim build, not run on a device.
 - **Phase 1 rules surfaced:**
   - A `Tests/` file with the same basename as an app file is a frontend error ("filename used twice").
@@ -121,4 +123,6 @@ Other numbers:
   - Measure a realistic-size app: a few runs, no code. The ratio falls as app code grows.
   - Prebuild a per-project test-support module: large; it breaks the "tests in the app module" design.
   - The XCTest fallback doesn't help timing. It needs its own runner and has no assertion macros, and its download is about 29 MB vs about 12 MB.
-- **Open risk at any GO:** the device run. LiveContainer has to sign and load `Testing.framework` from the guest's `Frameworks/`, and the ABI entry point has to work inside a LiveProcess extension. This is the retest entry, run on Phase 1's first IPA.
+- **Open device risks** (the retest entry checks them on Phase 1's first IPA):
+  - **Q4 never ran under LiveContainer.** The simulator e2e installs the guest as a standalone app and starts it with `simctl launch`, so it is the guest's own main image. On a device LiveContainer `dlopen`s it inside LiveProcess. That path is unverified: LiveContainer signing and loading `Testing.framework` from the guest's `Frameworks/`, the ABI entry point running in the extension, and the `dlsym(RTLD_DEFAULT, "__appwright_app_main")` lookup that a normal (non-test) launch of a tests build depends on.
+  - **Install and signing cost per run is unmeasured.** Every tests build embeds the ~8 MB `Testing` binary, which LiveContainer must copy and sign in-process on each install.
