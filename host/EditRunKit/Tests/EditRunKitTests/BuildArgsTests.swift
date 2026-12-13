@@ -26,6 +26,25 @@ import Foundation
         #expect(!exe.contains("-parse-as-library"))
     }
 
+    /// A main.swift app keeps its top-level entry in a tests build: the frontend still parses it as main (no
+    /// -parse-as-library) and renames the entry to `__appwright_app_main`, which the generated main calls. Only the
+    /// app's own main.swift counts: a `Tests/main.swift` neither makes the app a main.swift app nor becomes the entry.
+    @Test func aTestsBuildKeepsAMainSwiftAppsEntryUnderItsRenamedName() throws {
+        let testingEnv = BuildEnvironment(triple: env.triple, sdk: env.sdk, resourceDir: env.resourceDir,
+                                      moduleCachePath: env.moduleCachePath, pluginServerPath: env.pluginServerPath,
+                                      pluginPath: env.pluginPath, linkPlatform: env.linkPlatform, minOS: env.minOS,
+                                      sdkVersion: env.sdkVersion, clangRuntime: env.clangRuntime, testingFrameworksPath: "/testing")
+        let mainApp = try BuildArgs.frontend(sources: urls(["main.swift", "Model.swift", "Tests/ModelTests.swift"]),
+                                             moduleName: "D", env: testingEnv, output: "o", mode: .tests)
+        #expect(!mainApp.contains("-parse-as-library"))
+        let entry = try #require(mainApp.firstIndex(of: "-entry-point-function-name"))
+        #expect(mainApp[entry + 1] == BuildMode.appEntryPoint)
+
+        let testNamedMain = try BuildArgs.frontend(sources: urls(["App.swift", "Tests/main.swift"]),
+                                                   moduleName: "D", env: testingEnv, output: "o", mode: .tests)
+        #expect(testNamedMain.contains("-parse-as-library"))
+    }
+
     /// The frontend defaults cross-import overlays off (swiftc's driver turns them on); without them VideoPlayer, Map and
     /// PhotosPicker, which live in `_AVKit_SwiftUI` and friends, are "not in scope".
     @Test func frontendEnablesCrossImportOverlays() throws {

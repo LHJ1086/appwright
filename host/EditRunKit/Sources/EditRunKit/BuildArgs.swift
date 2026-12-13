@@ -82,7 +82,10 @@ public enum BuildArgs {
                  // swiftc's driver passes this; the bare frontend defaults it off, hiding SwiftUI overlays (VideoPlayer, Map).
                  "-enable-cross-import-overlays"]
         args += settings.customFlags.flatMap { ["-D", $0] }
-        if !sources.contains(where: { $0.lastPathComponent == "main.swift" }) { args.append("-parse-as-library") }
+        // Only the app's own main.swift makes this a top-level-code module; a test file named main.swift doesn't.
+        if !sources.contains(where: { $0.lastPathComponent == "main.swift" && !BuildMode.isTestOnly($0) }) {
+            args.append("-parse-as-library")
+        }
         args += importPaths.flatMap { ["-I", $0] }
         args += extraFlags + testFlags
         args += ["-in-process-plugin-server-path", env.pluginServerPath, "-plugin-path", env.pluginPath]

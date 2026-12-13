@@ -12,19 +12,25 @@ import Foundation
 struct TestsE2E {
     static let flag = "-tests-e2e"
     static let projectName = "Tests E2E"
+    /// `-tests-e2e-sample <name>` picks `Samples/<name>` (default `tests`); each sample gets its own project.
+    static let sampleFlag = "-tests-e2e-sample"
 
     let mode: BuildMode
     let modeName: String
     let touch: Bool
     var rounds: Int? = nil
+    var sample = "tests"
 
     static func fromLaunchArguments(_ args: [String]) -> TestsE2E? {
         guard let i = args.firstIndex(of: flag), i + 1 < args.count else { return nil }
+        let sample = args.firstIndex(of: sampleFlag).flatMap { args.indices.contains($0 + 1) ? args[$0 + 1] : nil } ?? "tests"
+        guard sample.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "-" }) else { return nil }
         switch args[i + 1] {
-        case "app": return TestsE2E(mode: .app, modeName: "app", touch: args.contains("-tests-e2e-touch"))
+        case "app": return TestsE2E(mode: .app, modeName: "app", touch: args.contains("-tests-e2e-touch"), sample: sample)
         case "tests":
             let rounds = args.firstIndex(of: "-tests-e2e-rounds").flatMap { args.indices.contains($0 + 1) ? Int(args[$0 + 1]) : nil }
-            return TestsE2E(mode: .tests, modeName: "tests", touch: args.contains("-tests-e2e-touch"), rounds: rounds)
+            return TestsE2E(mode: .tests, modeName: "tests", touch: args.contains("-tests-e2e-touch"), rounds: rounds,
+                            sample: sample)
         default: return nil
         }
     }
@@ -80,7 +86,7 @@ struct TestsE2E {
         let record: Record
         do {
             let store = ProjectStore(root: paths.projectsRoot)
-            let id = try prepareProject(store: store, samples: paths.resources.appendingPathComponent("Samples/tests"))
+            let id = try prepareProject(store: store, samples: paths.resources.appendingPathComponent("Samples/\(sample)"))
             let before = Self.lastBuildStamp(store, id)
             let outcome = await BuildService(paths: paths).build(projectID: id, buildNumber: Int(Date().timeIntervalSince1970) % 100_000, mode: mode)
             record = Record(mode: modeName, status: outcome.status.rawValue, message: outcome.message, appPath: outcome.guest?.appPath,
@@ -99,7 +105,8 @@ struct TestsE2E {
     /// The sample's top-level files become the project's files; its `Tests/` folder is copied as is.
     fileprivate func prepareProject(store: ProjectStore, samples: URL) throws -> UUID {
         let fm = FileManager.default
-        let project = try store.list().projects.first { $0.name == Self.projectName } ?? store.create(name: Self.projectName)
+        let name = sample == "tests" ? Self.projectName : "\(Self.projectName) \(sample)"
+        let project = try store.list().projects.first { $0.name == name } ?? store.create(name: name)
         let dir = store.directory(project.id)
         let files = try fm.contentsOfDirectory(atPath: samples.path).filter { $0.hasSuffix(".swift") }.sorted()
         for name in files {

@@ -5,7 +5,8 @@
 #
 #   default    tests build: full run checked by check-test-events.py, a filtered run (exactly one test), then a
 #              launch without OSW_TEST_EVENTS that must bring the app up (screenshot); then an app build of the
-#              same project, which must carry no Testing symbols or frameworks.
+#              same project, which must carry no Testing symbols or frameworks. Then the main.swift sample
+#              (samples/tests-main): its tests run, and without OSW_TEST_EVENTS its top-level entry brings the app up.
 #   --timing   5 rounds of (app, tests) builds, each after touching Model.swift, warm module cache; prints the
 #              median compile+link per mode and the ratio. Then one tests build after a cold module cache.
 #
@@ -142,6 +143,20 @@ app_kb=$(du -sk "$app" | cut -f1)
 echo "app build: Testing references $leaks, Frameworks entries $fws; guest size app ${app_kb} KB, tests ${tests_kb} KB" \
   | tee "$OUT/app-build-check.txt"
 expect "app build carries Testing" test "$leaks" = 0 -a "$fws" = 0
+xcrun simctl uninstall "$UDID" "$bid" >/dev/null 2>&1 || true
+
+# 3. a main.swift app: the tests build renames its top-level entry, which still runs without OSW_TEST_EVENTS
+r=$(build tests -tests-e2e-sample tests-main); require_success "$r"; cp "$r" "$OUT/tests-main-build.json"
+app=$(field "$r" appPath); bid=$(field "$r" bundleId)
+xcrun simctl uninstall "$UDID" "$bid" >/dev/null 2>&1 || true
+xcrun simctl install "$UDID" "$app"
+main_run=$(run_guest "$app" "$bid" main-full)
+expect "main.swift full run" python3 -I "$CHECK" "$main_run" --tests 2 --passed 2 --failed 0
+xcrun simctl launch "$UDID" "$bid" >/dev/null
+sleep $GUEST_SETTLE_SECONDS
+expect "main.swift app not running without OSW_TEST_EVENTS" bash -c "xcrun simctl spawn '$UDID' launchctl list | grep -F '$bid'"
+xcrun simctl io "$UDID" screenshot "$OUT/tests-main-app-mode.png" >/dev/null
+xcrun simctl terminate "$UDID" "$bid" >/dev/null 2>&1 || true
 xcrun simctl uninstall "$UDID" "$bid" >/dev/null 2>&1 || true
 if [ ${#failures[@]} -gt 0 ]; then printf 'FAIL: %s\n' "${failures[@]}"; exit 1; fi
 echo "OK sim-tests-e2e"
