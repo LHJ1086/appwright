@@ -35,6 +35,8 @@ extern NSBundle *lcMainBundle;
 @property(nonatomic, nullable) NSNumber *shotAtMs;
 @property(nonatomic) BOOL agentCheck;
 @property(nonatomic) BOOL agentAccessibility;
+@property(nonatomic) BOOL testRun;
+@property(nonatomic, nullable, copy) NSString *testFilter;
 @property(nonatomic, copy) void (^onStart)(int);
 @property(nonatomic, copy) void (^onFirstScene)(void);
 @property(nonatomic, copy) void (^onError)(NSString *);
@@ -50,6 +52,8 @@ extern NSBundle *lcMainBundle;
                           shotAtMs:(NSNumber *)shotAtMs
                         agentCheck:(BOOL)agentCheck
                 agentAccessibility:(BOOL)agentAccessibility
+                           testRun:(BOOL)testRun
+                        testFilter:(NSString *)testFilter
                            onStart:(void (^)(int))onStart onFirstScene:(void (^)(void))onFirstScene
                            onError:(void (^)(NSString *))onError onExit:(void (^)(void))onExit {
     self = [super initWithNibName:nil bundle:nil];
@@ -59,6 +63,8 @@ extern NSBundle *lcMainBundle;
     _shotAtMs = [shotAtMs copy];
     _agentCheck = agentCheck;
     _agentAccessibility = agentAccessibility;
+    _testRun = testRun;
+    _testFilter = [testFilter copy];
     _onStart = [onStart copy];
     _onFirstScene = [onFirstScene copy];
     _onError = [onError copy];
@@ -70,7 +76,7 @@ extern NSBundle *lcMainBundle;
     [super viewDidLoad];
     self.view.backgroundColor = UIColor.blackColor;
     // Starts the extension request now; returns nil (after reporting the error) if LiveProcess is missing.
-    self.sceneVC = [[AppSceneViewController alloc] initWithBundleId:self.folderName dataUUID:self.dataUUID runId:self.runId shotAtMs:self.shotAtMs agentCheck:self.agentCheck agentAccessibility:self.agentAccessibility delegate:self];
+    self.sceneVC = [[AppSceneViewController alloc] initWithBundleId:self.folderName dataUUID:self.dataUUID runId:self.runId shotAtMs:self.shotAtMs agentCheck:self.agentCheck agentAccessibility:self.agentAccessibility testRun:self.testRun testFilter:self.testFilter delegate:self];
     if (!self.sceneVC) return;
     [self addChildViewController:self.sceneVC];
     self.sceneVC.view.frame = self.view.bounds;

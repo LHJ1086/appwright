@@ -42,7 +42,7 @@ static NSMutableSet<NSString *> *LCRunningGuestContainers(void) {
 }
 
 
-- (instancetype)initWithBundleId:(NSString*)bundleId dataUUID:(NSString*)dataUUID runId:(NSString*)runId shotAtMs:(NSNumber * _Nullable)shotAtMs agentCheck:(BOOL)agentCheck agentAccessibility:(BOOL)agentAccessibility delegate:(id<AppSceneViewControllerDelegate>)delegate {
+- (instancetype)initWithBundleId:(NSString*)bundleId dataUUID:(NSString*)dataUUID runId:(NSString*)runId shotAtMs:(NSNumber * _Nullable)shotAtMs agentCheck:(BOOL)agentCheck agentAccessibility:(BOOL)agentAccessibility testRun:(BOOL)testRun testFilter:(NSString * _Nullable)testFilter delegate:(id<AppSceneViewControllerDelegate>)delegate {
     self = [super initWithNibName:nil bundle:nil];
     self.delegate = delegate;
     self.dataUUID = dataUUID;
@@ -86,6 +86,11 @@ static NSMutableSet<NSString *> *LCRunningGuestContainers(void) {
     if (agentCheck) {
         userInfo[@"oswAgentCheck"] = @YES;
         if (agentAccessibility) userInfo[@"oswAgentAccessibility"] = @YES;
+    }
+    // ondeviceswift P-13: a tests run (the agent's `test` tool); the bootstrap points OSW_TEST_EVENTS into the capture folder.
+    if (testRun) {
+        userInfo[@"oswTestEvents"] = @YES;
+        if (testFilter.length > 0) userInfo[@"oswTestFilter"] = testFilter;
     }
     // ondeviceswift P-05: LiveProcess has no app group, so the cert password (never the p12) rides
     // in the request. LiveProcess keeps it in memory (P-03).

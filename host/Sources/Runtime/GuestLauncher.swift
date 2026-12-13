@@ -215,11 +215,11 @@ final class GuestLauncher {
     @discardableResult
     func launch(guest: GuestPackage, projectID: UUID, runDirectory: URL,
                 editStartedAt: ContinuousClock.Instant?, shotAtMs: Int? = nil,
-                agentCheck: GuestAgentCheck? = nil) async -> GuestLaunchRecord {
+                agentCheck: GuestAgentCheck? = nil, testRun: GuestTestRun? = nil) async -> GuestLaunchRecord {
         let root = installRoot
         let request = LaunchRequest(source: .build, projectID: projectID, bundleId: guest.bundleId, build: guest.buildNumber,
                                     runDirectory: runDirectory, editStartedAt: editStartedAt, tapStartedAt: nil, shotAtMs: shotAtMs,
-                                    agentCheck: agentCheck)
+                                    agentCheck: agentCheck, testRun: testRun)
         return await run(request) {
             do {
                 let installed = try GuestInstaller(root: root)
@@ -338,6 +338,8 @@ final class GuestLauncher {
         var shotAtMs: Int? = nil
         /// See `GuestLaunchSpec.agentCheck`.
         var agentCheck: GuestAgentCheck? = nil
+        /// See `GuestLaunchSpec.testRun`.
+        var testRun: GuestTestRun? = nil
     }
 
     private struct Resolved {
@@ -424,7 +426,7 @@ final class GuestLauncher {
 
         started = clock.now
         context?.launchedAt = started
-        let spec = captureSpec(for: installed, shotAtMs: request.shotAtMs, agentCheck: request.agentCheck)
+        let spec = captureSpec(for: installed, shotAtMs: request.shotAtMs, agentCheck: request.agentCheck, testRun: request.testRun)
         context?.captureDirectory = spec.captureDirectory
         pruneCaptureFolders(of: installed)
         startNotifyWatch(directory: spec.captureDirectory, projectID: request.projectID)
@@ -436,7 +438,8 @@ final class GuestLauncher {
         runningProjectID = request.projectID
         startHiddenPoll(launchID: launchID)
         apply(.controllerReady(build: launchID))
-        await waitForResolution(launchID)
+        // A tests run shows no scene: it resolves when the guest exits (the time budget is Phase 1's `test` tool).
+        await waitForResolution(launchID, firstSceneTimeout: request.testRun == nil ? firstSceneTimeout : nil)
         return currentRecord(launchID)
     }
 
@@ -550,12 +553,13 @@ final class GuestLauncher {
         var problems: [String] = []
     }
 
-    private func captureSpec(for installed: InstalledGuest, shotAtMs: Int?, agentCheck: GuestAgentCheck?) -> GuestLaunchSpec {
+    private func captureSpec(for installed: InstalledGuest, shotAtMs: Int?, agentCheck: GuestAgentCheck?,
+                             testRun: GuestTestRun? = nil) -> GuestLaunchSpec {
         let runId = UUID().uuidString
         let container = GuestCaptureLocation.container(installRoot: installRoot, dataUUID: installed.dataUUID)
         return GuestLaunchSpec(guest: installed, runId: runId,
                                captureDirectory: GuestCaptureLocation.directory(container: container, runId: runId),
-                               shotAtMs: shotAtMs, agentCheck: agentCheck)
+                               shotAtMs: shotAtMs, agentCheck: agentCheck, testRun: testRun)
     }
 
     /// Keeps the newest few launches' capture folders in the guest's container. Off the main actor.
@@ -672,9 +676,10 @@ final class GuestLauncher {
     }
 
     /// Waits for the first scene (or a failure). A guest that never shows one is failed and stopped after the cap.
-    private func waitForResolution(_ launchID: Int) async {
+    private func waitForResolution(_ launchID: Int, firstSceneTimeout: Duration?) async {
         guard context?.generation == launchID, context?.isResolved == false else { return }
-        let timeout = Task { [weak self, firstSceneTimeout, sleep] in
+        let timeout = Task { [weak self, sleep] in
+            guard let firstSceneTimeout else { return }
             try? await sleep(firstSceneTimeout)
             guard !Task.isCancelled else { return }
             self?.apply(.firstSceneTimedOut(build: launchID))

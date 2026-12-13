@@ -21,6 +21,8 @@ NS_ASSUME_NONNULL_BEGIN
                           shotAtMs:(nullable NSNumber *)shotAtMs
                         agentCheck:(BOOL)agentCheck
                 agentAccessibility:(BOOL)agentAccessibility
+                           testRun:(BOOL)testRun
+                        testFilter:(nullable NSString *)testFilter
                            onStart:(void (^)(int pid))onStart
                       onFirstScene:(void (^)(void))onFirstScene
                            onError:(void (^)(NSString *message))onError

@@ -637,6 +637,17 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
         osw_shot_listen(captureDir.fileSystemRepresentation, oswRunUUID.UUIDString.UTF8String);
         // ondeviceswift P-12: UNUserNotificationCenter calls are forwarded to the host through the same folder.
         osw_notify_install(captureDir.fileSystemRepresentation, oswRunUUID.UUIDString.UTF8String);
+        // ondeviceswift P-13: a tests run. The guest's generated main reads OSW_TEST_EVENTS before appMain runs and, when
+        // set, runs Swift Testing and writes its JSONL event stream there. The path is always inside the capture folder;
+        // the request only says whether, and which test (a bounded string; no path ever comes from the request).
+        id oswTestEvents = requestInfo[@"oswTestEvents"];
+        if ([oswTestEvents isKindOfClass:NSNumber.class] && [oswTestEvents boolValue]) {
+            setenv("OSW_TEST_EVENTS", [captureDir stringByAppendingPathComponent:@"tests-events.jsonl"].fileSystemRepresentation, 1);
+            id oswTestFilter = requestInfo[@"oswTestFilter"];
+            if ([oswTestFilter isKindOfClass:NSString.class] && [oswTestFilter length] > 0 && [oswTestFilter length] <= 256) {
+                setenv("OSW_TEST_FILTER", [oswTestFilter UTF8String], 1);
+            }
+        }
         // ondeviceswift P-11: Logger entries, main-thread hangs and the memory peak for the agent's run result.
         // Agent check runs only (`oswAgentCheck`); the user's own runs never watch or turn on accessibility.
         id oswAgentCheck = requestInfo[@"oswAgentCheck"];
