@@ -102,19 +102,19 @@ struct TestsE2E {
         try? encoder.encode(record).write(to: out.appendingPathComponent("\(modeName).json"), options: .atomic)
     }
 
-    /// The sample's top-level files become the project's files; its `Tests/` folder is copied as is.
+    /// The sample's top-level files become the project's only files; its `Tests/` folder is copied as is.
     fileprivate func prepareProject(store: ProjectStore, samples: URL) throws -> UUID {
         let fm = FileManager.default
         let name = sample == "tests" ? Self.projectName : "\(Self.projectName) \(sample)"
         let project = try store.list().projects.first { $0.name == name } ?? store.create(name: name)
         let dir = store.directory(project.id)
         let files = try fm.contentsOfDirectory(atPath: samples.path).filter { $0.hasSuffix(".swift") }.sorted()
-        for name in files {
+        // Exactly the sample's files: a template's App.swift left beside a main.swift sample would be a second entry.
+        let sources = try files.map { name in
             let text = try String(contentsOf: samples.appendingPathComponent(name), encoding: .utf8)
-            let contents = touch && name == "Model.swift" ? text + "// touch \(Date().timeIntervalSince1970)\n" : text
-            if (try? store.read(file: name, in: project.id)) == nil { _ = try store.addFile(project.id, name: name, contents: contents) }
-            else { try store.write(file: name, contents: contents, in: project.id) }
+            return (name: name, contents: touch && name == "Model.swift" ? text + "// touch \(Date().timeIntervalSince1970)\n" : text)
         }
+        try store.replaceSources(of: project.id, with: sources)
         let tests = dir.appendingPathComponent(BuildMode.testsFolder)
         try? fm.removeItem(at: tests)
         try fm.copyItem(at: samples.appendingPathComponent(BuildMode.testsFolder), to: tests)
