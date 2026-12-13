@@ -487,7 +487,8 @@ final class GuestLauncher {
         case .started(let pid):
             context?.log.line("guest started pid=\(pid)")
             if context?.generation == launchID {
-                context?.launchToStartMs = context?.launchedAt.map { $0.duration(to: .now).milliseconds }
+                let launchedAt = context?.launchedAt
+                context?.launchToStartMs = launchedAt.map { $0.duration(to: .now).milliseconds }
                 context?.onStarted?()
                 context?.onStarted = nil
             }
