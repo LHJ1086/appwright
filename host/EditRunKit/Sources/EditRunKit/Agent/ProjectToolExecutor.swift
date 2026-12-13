@@ -108,11 +108,12 @@ public struct ProjectToolExecutor {
         do {
             switch call {
             case .listFiles:
-                let names = try store.load(projectID).fileOrder
+                let names = try store.load(projectID).fileOrder + store.testFiles(of: projectID)
                 return ToolOutcome(text: (names.isEmpty ? "(no files)" : names.joined(separator: "\n")) + "\n\n" + assetListing()
                                    + "\n\n" + (await packageListing()) + "\n\n" + attachmentListing(),
                                    isError: false)
             case .readFile(let name):
+                if Self.isTestPath(name) { return ToolOutcome(text: try store.read(path: name, in: projectID), isError: false) }
                 if try store.load(projectID).fileOrder.contains(name) {
                     return ToolOutcome(text: try store.read(file: name, in: projectID), isError: false)
                 }
@@ -121,6 +122,9 @@ public struct ProjectToolExecutor {
                 return try write(name: name, contents: contents)
             case .editFile(let name, let edits):
                 return try edit(name: name, edits: edits)
+            case .deleteFile(let name) where Self.isTestPath(name):
+                try store.delete(path: name, in: projectID)
+                return ToolOutcome(text: "Deleted \(name).", isError: false, effect: .deletedFile(name: name))
             case .deleteFile(let name):
                 guard try store.load(projectID).fileOrder.contains(name) else { return try deleteAsset(name) }
                 _ = try store.deleteFile(projectID, name: name)
@@ -200,10 +204,17 @@ public struct ProjectToolExecutor {
         return ToolOutcome(text: "\(key.title) is now \(shown).\(removal) The next build uses it.", isError: false)
     }
 
+    /// `Tests/<name>.swift`: a test file (`ProjectPath.test`), outside the manifest.
+    static func isTestPath(_ name: String) -> Bool { (try? ProjectPath(name))?.isTest == true }
+
     private func write(name: String, contents: String) throws -> ToolOutcome {
         let bytes = contents.utf8.count
         let change: LineChange
-        if try store.load(projectID).fileOrder.contains(name) {
+        if Self.isTestPath(name) {
+            let old = try? store.read(path: name, in: projectID)
+            try store.write(path: name, contents: contents, in: projectID)
+            change = LineDiff.compute(old: old, new: contents)
+        } else if try store.load(projectID).fileOrder.contains(name) {
             let old = try? store.read(file: name, in: projectID)
             try store.write(file: name, contents: contents, in: projectID)
             change = LineDiff.compute(old: old, new: contents)
@@ -218,10 +229,12 @@ public struct ProjectToolExecutor {
     /// `edit_file`: the edits apply to the file's current text, all or nothing, and the result is reported exactly
     /// like a `write_file` of the edited text. A failed edit writes nothing.
     private func edit(name: String, edits: [FileEdit]) throws -> ToolOutcome {
-        guard try store.load(projectID).fileOrder.contains(name) else {
+        let exists = Self.isTestPath(name) ? try store.testFiles(of: projectID).contains(name)
+            : try store.load(projectID).fileOrder.contains(name)
+        guard exists else {
             return ToolOutcome(text: "\(name) doesn't exist; use write_file to create it.", isError: true)
         }
-        switch FileEdits.apply(edits, to: try store.read(file: name, in: projectID)) {
+        switch FileEdits.apply(edits, to: try store.read(path: name, in: projectID)) {
         case .failure(let error): return ToolOutcome(text: error.message + " \(name) is unchanged.", isError: true)
         case .success(let edited): return try write(name: name, contents: edited)
         }

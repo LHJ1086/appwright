@@ -231,6 +231,11 @@ struct BuildPipeline: Sendable {
         var guest: GuestPackage?
         var status = BuildStatus.succeeded
         var message: String?
+        // A test file named like an app file would be a second file of that name in one module: say so plainly.
+        if mode.isTests {
+            let clashes = TestsRules.nameClashes(appFiles: project.fileOrder, testFiles: (try? store.testFiles(of: projectID)) ?? [])
+            if !clashes.isEmpty { status = .compileFailed; diagnostics = clashes }
+        }
 
         var compileSkipped = false
         var executablePath: String?
@@ -268,6 +273,7 @@ struct BuildPipeline: Sendable {
             phases.append(PhaseTiming(phase: .frontend, milliseconds: frontend.milliseconds + packageStages.milliseconds))
             let frontendLog = (try? String(contentsOf: logURL, encoding: .utf8)) ?? ""
             diagnostics = DiagnosticsParser.parse(log: frontendLog, snapshotDir: snapshotDir.path)
+            if mode.isTests { diagnostics = TestsRules.mapDiagnostics(diagnostics) }
             if frontend.exitCode != 0 || diagnostics.contains(where: { $0.severity == .error }) {
                 status = .compileFailed
                 if !diagnostics.contains(where: { $0.severity == .error }) {

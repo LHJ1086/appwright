@@ -109,11 +109,17 @@ public enum ProjectStoreError: Error, Equatable, LocalizedError {
     case fileNotFound(String)
     case projectNotFound(UUID)
     case invalidFileOrder
+    /// A `Tests/` file named like an app file: tests compile into the app module, so the names would collide.
+    case testNameClash(String)
+    /// A `Tests/` file with `@main`: a tests build has its own entry point.
+    case testHasMain(String)
 
     public var errorDescription: String? {
         switch self {
         case .emptyName: "Name can't be empty."
-        case .invalidFileName(let n): "“\(n)” isn't a valid file name. Use a plain name ending in .swift."
+        case .invalidFileName(let n): "“\(n)” isn't a valid file name. Use a plain name ending in .swift, or Tests/<name>.swift for a test file."
+        case .testNameClash(let n): "\(n) has the same name as an app file. Tests compile into the app, so give the test file its own name, such as \(URL(fileURLWithPath: n).deletingPathExtension().lastPathComponent)Tests.swift."
+        case .testHasMain(let n): "\(n) contains @main. Test files can't declare an entry point; remove @main (the app's own stays in its app file)."
         case .duplicateFileName(let n): "A file named “\(n)” already exists."
         case .fileNotFound(let n): "No file named “\(n)”."
         case .projectNotFound: "Project not found."

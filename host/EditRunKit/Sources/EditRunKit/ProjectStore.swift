@@ -272,6 +272,46 @@ public struct ProjectStore {
         try Data(contents.utf8).write(to: directory(id).appendingPathComponent(file), options: .atomic)
     }
 
+    // MARK: Paths (app files and Tests/)
+
+    /// Reads an app file or a `Tests/` file.
+    public func read(path raw: String, in id: UUID) throws -> String {
+        let path = try ProjectPath(raw)
+        return try String(contentsOf: directory(id).appendingPathComponent(path.path), encoding: .utf8)
+    }
+
+    /// Writes an existing app file, or creates or replaces a `Tests/` file. A test file is refused when it is named
+    /// like an app file or declares `@main`.
+    public func write(path raw: String, contents: String, in id: UUID) throws {
+        let path = try ProjectPath(raw)
+        guard case .test(let name) = path else { return try write(file: path.fileName, contents: contents, in: id) }
+        let appFiles = try load(id).fileOrder
+        guard !appFiles.contains(where: { $0.caseInsensitiveCompare(name) == .orderedSame }) else {
+            throw ProjectStoreError.testNameClash(path.path)
+        }
+        guard !TestsRules.declaresMain(contents) else { throw ProjectStoreError.testHasMain(path.path) }
+        let folder = directory(id).appendingPathComponent(BuildMode.testsFolder, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data(contents.utf8).write(to: folder.appendingPathComponent(name), options: .atomic)
+    }
+
+    /// Deletes a `Tests/` file. App files go through `deleteFile`, which also updates the manifest.
+    public func delete(path raw: String, in id: UUID) throws {
+        let path = try ProjectPath(raw)
+        guard path.isTest else { _ = try deleteFile(id, name: path.fileName); return }
+        let url = directory(id).appendingPathComponent(path.path)
+        guard FileManager.default.fileExists(atPath: url.path) else { throw ProjectStoreError.fileNotFound(path.path) }
+        try FileManager.default.removeItem(at: url)
+    }
+
+    /// The project's test files as `Tests/<name>.swift`, sorted. Read from the folder: the manifest doesn't list them.
+    public func testFiles(of id: UUID) throws -> [String] {
+        let folder = directory(id).appendingPathComponent(BuildMode.testsFolder, isDirectory: true)
+        guard FileManager.default.fileExists(atPath: folder.path) else { return [] }
+        return try swiftFiles(in: folder).filter { (try? ProjectPath("\(BuildMode.testsFolder)/\($0)")) != nil }
+            .sorted().map { "\(BuildMode.testsFolder)/\($0)" }
+    }
+
     /// Makes the project exactly `sources`: writes every file, removes `.swift` files not listed, and saves the
     /// manifest last with the new order. Every name is validated first, so nothing is touched if one is bad.
     @discardableResult

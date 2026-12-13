@@ -72,8 +72,15 @@ final class ProjectEditorModel: AgentEditorHooks {
 
     var assetDirectory: URL { store.assetStore(for: project.id).directory }
 
-    /// Re-reads `Assets/` (the agent writes there behind the model's back); call when a request finishes.
+    /// The project's test files (`Tests/<name>.swift`), which only the agent writes; shown read-only.
+    private(set) var testFiles: [String] = []
+
+    /// A test file's text for the read-only Tests sheet; nil when it can't be read.
+    func testFileContents(_ path: String) -> String? { try? store.read(path: path, in: project.id) }
+
+    /// Re-reads `Assets/` and `Tests/` (the agent writes there behind the model's back); call when a request finishes.
     func refreshAssets() {
+        testFiles = (try? store.testFiles(of: project.id)) ?? []
         assets = store.assetStore(for: project.id).list()
         assetFolders = store.assetStore(for: project.id).folders()
         attachments = store.attachmentStore(for: project.id).list()

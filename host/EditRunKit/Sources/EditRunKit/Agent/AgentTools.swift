@@ -352,11 +352,11 @@ public enum ToolValidator {
                 if !AssetName.isPlainName(fileName) { return .failure(Self.badAttachmentName(fileName)) }
             case "read_file", "delete_file":
                 if !isValidFileName(fileName), case .failure = assetPath(fileName) {
-                    return .failure(ToolInputError("\"\(fileName)\" is not a valid file name. Use a Swift file (letters, digits and underscores followed by .swift, no folders) or an asset path such as Sounds/click.caf."))
+                    return .failure(ToolInputError("\"\(fileName)\" is not a valid file name. Use a Swift file (letters, digits and underscores followed by .swift; test files go in Tests/, no other folders) or an asset path such as Sounds/click.caf."))
                 }
             case "write_file", AgentTools.editFileName:
                 if !isValidFileName(fileName) {
-                    return .failure(ToolInputError("\"\(fileName)\" is not a valid file name. Use letters, digits and underscores followed by .swift, with no folders."))
+                    return .failure(ToolInputError("\"\(fileName)\" is not a valid file name. Use letters, digits and underscores followed by .swift, with no folders except Tests/ for test files."))
                 }
             case AgentTools.renameAppName:
                 break
@@ -503,7 +503,13 @@ public enum ToolValidator {
         AssetPath.validate(path, existingFiles: [], existingFolders: [], swiftFiles: [], executableName: nil)
     }
 
+    /// A plain Swift file name (letters, digits and underscores), or exactly `Tests/` and one.
     static func isValidFileName(_ name: String) -> Bool {
+        let prefix = BuildMode.testsFolder + "/"
+        return name.hasPrefix(prefix) ? isPlainSwiftName(String(name.dropFirst(prefix.count))) : isPlainSwiftName(name)
+    }
+
+    private static func isPlainSwiftName(_ name: String) -> Bool {
         let suffix = ".swift"
         guard name.hasSuffix(suffix) else { return false }
         let stem = name.dropLast(suffix.count)
