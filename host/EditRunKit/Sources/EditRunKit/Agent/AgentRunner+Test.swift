@@ -36,6 +36,9 @@ extension AgentRunner {
         case .buildFailed:
             return (executor.buildFailureText(result.diagnostics), true)
         case .passed, .failed, .crashed, .timedOut, .unavailable, .launchFailed, .interrupted:
+            let stoppedIn = [.timedOut, .crashed].contains(result.outcome) ? result.report?.runningTest : nil
+            append(.ranTests(passed: result.report?.passed ?? 0, failed: result.report?.failed ?? 0, outcome: result.outcome,
+                             runningTest: stoppedIn))
             return (result.text, false)
         }
     }

@@ -159,4 +159,14 @@ private func makeRunner(_ steps: [ScriptedBackend.Step], probe: TestProbe?, cloc
         #expect(probe.filters.isEmpty)
         #expect(runner.outcome == .cancelled)
     }
+
+    @Test func eachRunLeavesACardWithItsCounts() async throws {
+        var report = TestEventReport()
+        report.passed = 4
+        report.failed = 1
+        let probe = TestProbe([TestRunResult(outcome: .failed, text: "4 passed, 1 failed.", report: report)])
+        let (runner, _) = try makeRunner([tools(call("t", "test", "{}")), done], probe: probe)
+        await runner.run(prompt: "x")
+        #expect(runner.log.map(\.kind).contains(.ranTests(passed: 4, failed: 1, outcome: .failed)))
+    }
 }

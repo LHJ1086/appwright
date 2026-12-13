@@ -36,4 +36,11 @@ import Foundation
         let text = String(decoding: data, as: UTF8.self)
         #expect(!text.contains("linesAdded") && !text.contains("linesRemoved"))
     }
+
+    @Test func aTestRunEntrySurvivesARoundTripAndOmitsAMissingRunningTest() throws {
+        #expect(try roundTrip(.ranTests(passed: 4, failed: 1, outcome: .timedOut, runningTest: "slow"))
+                == .ranTests(passed: 4, failed: 1, outcome: .timedOut, runningTest: "slow"))
+        let data = try JSONEncoder().encode(AgentLogEntry(id: 0, kind: .ranTests(passed: 1, failed: 0, outcome: .passed)))
+        #expect(!String(decoding: data, as: UTF8.self).contains("runningTest"))
+    }
 }
