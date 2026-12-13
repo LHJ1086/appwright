@@ -24,17 +24,21 @@ public struct EvalResult: Codable, Equatable, Sendable {
     public let screenshot: String?
     /// The run never started because the budget cap was reached.
     public let skipped: Bool
+    /// The project had tests in `Tests/` when the agent finished, and the agent ran them.
+    public let wroteTests: Bool
+    /// Whether the prompt's hidden oracle passed; nil for a prompt without one, or when tests couldn't run here.
+    public let correct: Bool?
 
     public init(promptIndex: Int = 0, repetition: Int = 0, prompt: String, compiled: Bool, buildAttempts: Int,
                 turns: Int, usage: TokenUsage, costUSD: Double?, seconds: Double, runFolder: String? = nil,
                 launch: EvalLaunch = .unavailable, runCount: Int = 0, screenshot: String? = nil, skipped: Bool = false,
-                knownCostUSD: Double? = nil) {
+                knownCostUSD: Double? = nil, wroteTests: Bool = false, correct: Bool? = nil) {
         self.promptIndex = promptIndex; self.repetition = repetition
         self.prompt = prompt; self.compiled = compiled; self.buildAttempts = buildAttempts
         self.turns = turns; self.usage = usage; self.costUSD = costUSD; self.seconds = seconds
         self.knownCostUSD = knownCostUSD ?? costUSD ?? 0
         self.runFolder = runFolder; self.launch = launch; self.runCount = runCount; self.screenshot = screenshot
-        self.skipped = skipped
+        self.skipped = skipped; self.wroteTests = wroteTests; self.correct = correct
     }
 
     /// Passed: it compiled and the app launched and stayed healthy.
@@ -65,6 +69,12 @@ public struct EvalSummary: Codable, Equatable, Sendable {
     public let meanCostUSD: Double?
     public let medianCostUSD: Double?
     public let medianSeconds: Double
+    /// Runs judged by a hidden oracle, and how many of them it passed.
+    public let oracleCount: Int
+    public let correctCount: Int
+    public let correctRate: Double
+    /// Runs that left tests behind and ran them.
+    public let wroteTestsCount: Int
 
     /// One prompt's passes over the runs of it that happened, across repetitions.
     public struct PromptTally: Codable, Equatable, Sendable {
@@ -84,6 +94,7 @@ public struct EvalSummary: Codable, Equatable, Sendable {
         let launched = compiled.filter { $0.launch == .running }.count
         let passed = results.filter(\.passed).count
         let costs = results.compactMap(\.costUSD)
+        let judged = results.filter { $0.correct != nil }
         return EvalSummary(
             count: count,
             skippedCount: all.count - count,
@@ -97,7 +108,11 @@ public struct EvalSummary: Codable, Equatable, Sendable {
             meanBuildAttempts: mean(results.map { Double($0.buildAttempts) }) ?? 0,
             meanCostUSD: mean(costs),
             medianCostUSD: median(costs),
-            medianSeconds: median(results.map(\.seconds)) ?? 0)
+            medianSeconds: median(results.map(\.seconds)) ?? 0,
+            oracleCount: judged.count,
+            correctCount: judged.filter { $0.correct == true }.count,
+            correctRate: rate(judged.filter { $0.correct == true }.count, judged.count),
+            wroteTestsCount: results.filter(\.wroteTests).count)
     }
 
     private static func rate(_ part: Int, _ whole: Int) -> Double { whole == 0 ? 0 : Double(part) / Double(whole) }

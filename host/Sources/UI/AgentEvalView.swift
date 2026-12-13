@@ -259,6 +259,7 @@ struct AgentEvalView: View {
                                 makeBackend: { kit.makeEvalBackend(key, picked, $0) }, builder: builder,
                                 isKnownSymbol: kit.isKnownSymbol, reference: kit.reference,
                                 makeRunApp: kit.makeEvalAppRunner,
+                                runTests: kit.makeTestRunner.map { make in { id, filter in try await make(id)(filter) } },
                                 prepareRun: { _, project in
                                     // Each run is its own request: a build left from the last project must not be run.
                                     (builder as? any AgentLaunchBuilding)?.beginRequest()

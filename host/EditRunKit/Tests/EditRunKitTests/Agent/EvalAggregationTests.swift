@@ -93,4 +93,31 @@ private func result(_ prompt: Int, _ rep: Int, compiled: Bool = true, launch: Ev
         let decoded = try JSONDecoder().decode(EvalResult.self, from: JSONEncoder().encode(r))
         #expect(decoded == r && decoded.launch == .hung && decoded.runCount == 3 && decoded.screenshot == "f/app-run-3/shot.jpg")
     }
+
+    @Test func correctnessCountsOnlyRunsWithAnOracleAndTestWritingCountsEveryRun() {
+        func run(_ prompt: Int, correct: Bool?, wroteTests: Bool) -> EvalResult {
+            EvalResult(promptIndex: prompt, prompt: "Prompt \(prompt)", compiled: true, buildAttempts: 1, turns: 2,
+                       usage: TokenUsage(), costUSD: 1, seconds: 10, launch: .running, wroteTests: wroteTests, correct: correct)
+        }
+        let s = EvalSummary.make([run(0, correct: nil, wroteTests: false), run(10, correct: true, wroteTests: true),
+                                  run(11, correct: false, wroteTests: true), run(11, correct: true, wroteTests: false),
+                                  .skipped(promptIndex: 10, repetition: 1, prompt: "Prompt 10")])
+        #expect(s.oracleCount == 3 && s.correctCount == 2)
+        #expect(s.correctRate == 2.0 / 3.0)
+        #expect(s.wroteTestsCount == 2)
+    }
+
+    @Test func theTwoLogicPromptsComeLastAndEachHasAHiddenOracle() throws {
+        let prompts = EvalPrompts.all
+        #expect(prompts.count == 12)
+        #expect(prompts[10].contains("func splitBill(totalCents: Int, tipPercent: Int, people: Int) -> [Int]"))
+        #expect(prompts[11].contains("func nextOccurrences(from start: Date, rule: String, count: Int, calendar: Calendar) -> [Date]"))
+        #expect(prompts[..<10].allSatisfy { EvalOracle.oracle(for: $0) == nil })
+        for prompt in prompts[10...] {
+            let oracle = try #require(EvalOracle.oracle(for: prompt))
+            #expect(try ProjectPath(oracle.path).isTest)
+            #expect(oracle.source.contains("@Suite struct \(EvalOracle.suiteName)"))
+            #expect(!TestsRules.declaresMain(oracle.source))
+        }
+    }
 }
