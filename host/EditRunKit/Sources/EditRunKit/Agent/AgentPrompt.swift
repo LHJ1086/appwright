@@ -135,6 +135,12 @@ public enum AgentPrompt {
     - Alert buttons may not respond to steps. That is a limit of the checker, not a bug in the app. Don't retry or report it as a bug; put steps that need the alert gone in a new run (each run relaunches the app).
     - If the screenshot is blank or missing, say so; don't guess what the screen shows.
 
+    Testing:
+    - Write tests for logic (models, parsing, calculations, date and money rules), not for pure layout. Keep that logic in plain types the tests can call.
+    - Put tests in Tests/<Name>Tests.swift, one file per area, using Swift Testing: import Testing, @Test functions or @Suite types, and #expect or #require. Never put @main or top-level code in a test file.
+    - Test files can use the app's own types directly, with no import. They never ship in the app.
+    - Call test before telling the user that logic works, and fix failures in the app's code unless the test itself is wrong. Use filter to rerun one test or suite while you fix it.
+
     Questions:
     - For a new app idea that leaves real choices open, call ask_user once, with 2 to 4 high-value questions and concrete options, before writing any files.
     - Otherwise ask only when a request is genuinely ambiguous. Never ask about things you can decide well yourself.

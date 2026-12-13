@@ -15,6 +15,17 @@ import Testing
         #expect(prefix.system.contains("Use grep_files to find symbols before editing large projects instead of reading every file."))
     }
 
+    @Test func aNewThreadsPrefixSaysWhatToTestWhereTestsGoAndToRunThemBeforeClaimingLogicWorks() {
+        let prefix = AgentPrefix.current
+        #expect(prefix.tools.contains { $0.name == "test" })
+        let system = prefix.system
+        #expect(system.contains("\nTesting:\n"))
+        #expect(system.contains("Write tests for logic (models, parsing, calculations, date and money rules), not for pure layout."))
+        #expect(system.contains("Put tests in Tests/<Name>Tests.swift"))
+        #expect(system.contains("Never put @main or top-level code in a test file."))
+        #expect(system.contains("Call test before telling the user that logic works"))
+    }
+
     @Test func theSystemPromptTellsTheModelWhenAndHowToAsk() {
         let prompt = AgentPrompt.system
         #expect(prompt.contains("ask_user"))
