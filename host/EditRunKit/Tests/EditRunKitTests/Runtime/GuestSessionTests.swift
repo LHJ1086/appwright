@@ -18,6 +18,34 @@ import Testing
             .with(shown: shown)
     }
 
+    // MARK: Tests runs
+
+    func testRun(_ build: Int = 1) -> [S.Event] { [.launchRequested(build: build), .controllerReady(build: build, resolvesOnExit: true)] }
+
+    /// A tests guest may show a scene mid-run: the launch still resolves only when the guest ends, so it is never read
+    /// (or left running) half way.
+    @Test func aTestsRunResolvesOnExitNotOnItsFirstScene() {
+        let mid = run(testRun() + [.started(build: 1), .firstScene(build: 1)])
+        #expect(mid.effects == [.present])
+        let end = run(from: mid.state, [.exited(build: 1)])
+        #expect(end.effects == [.recordExit(build: 1, .crashed(lastError: nil)), .dismiss])
+    }
+
+    @Test func aTestsGuestThatNeverStartsTimesOutAndALateStartIsAStray() {
+        let (state, effects) = run(testRun() + [.startTimedOut(build: 1)])
+        let reason = S.ExitReason.launchFailed(GuestSession.testsDidNotStart)
+        #expect(state == .exited(build: 1, reason))
+        #expect(effects == [.present, .terminateCurrent, .recordExit(build: 1, reason), .dismiss])
+        #expect(run(from: state, [.started(build: 1)]).effects == [.terminateStray(build: 1)])
+    }
+
+    @Test func theStartTimeoutIsIgnoredOnceTheGuestStarted() {
+        let started = run(testRun() + [.started(build: 1)]).state
+        let (state, effects) = run(from: started, [.startTimedOut(build: 1)])
+        #expect(state == started)
+        #expect(effects.isEmpty)
+    }
+
     @Test func launchFromIdlePreparesWithoutTerminating() {
         let (state, effects) = run([.launchRequested(build: 1)])
         #expect(state == .preparing(build: 1))
