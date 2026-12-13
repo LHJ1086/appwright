@@ -35,6 +35,8 @@ struct GuestLaunchSpec: Equatable, Sendable {
 /// A tests launch (guest tests spike, P-13): run every test, or only `filter`.
 struct GuestTestRun: Equatable, Sendable {
     let filter: String?
+    /// Where the guest's generated main writes Swift Testing's events, in its capture folder (P-13 sets the path).
+    static let eventsFileName = "tests-events.jsonl"
 }
 
 /// What an agent check asks of the guest beyond a plain launch. Every check watches Logger entries, main-thread hangs
