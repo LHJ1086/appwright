@@ -1,11 +1,11 @@
 [
   {
     "version": "1.0",
-    "buildVersion": "49",
-    "date": "2026-12-13T01:26:40Z",
-    "localizedDescription": "New: import a project from a zip file or a GitHub repo, from the Projects + menu. Apps you build can use asset folders, .xcstrings localization, and Bundle.module resources in packages. Fixed: opening a .p12 from the Files app or a share sheet now imports it; the certificate picker accepts files with the wrong extension, and certificates in iCloud download before import (#1).",
-    "downloadURL": "ipa/Appwright-1.0-49.ipa",
-    "size": 62520869,
+    "buildVersion": "50",
+    "date": "2026-12-13T20:56:05Z",
+    "localizedDescription": "Fixes .p12 import on iPad (the password prompt didn't appear after picking the file). Fixes install with signers that rejected ResourceDir/libclang_rt.ios.a.",
+    "downloadURL": "ipa/Appwright-1.0-50.ipa",
+    "size": 62699857,
     "minOSVersion": "17.0"
   }
 ]
