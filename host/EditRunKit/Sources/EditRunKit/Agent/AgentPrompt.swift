@@ -60,6 +60,7 @@ public enum AgentPrompt {
     - set_app_icon names the app (a short home-screen name, one or two words) and sets its icon: an SF Symbol and one of the tints (\(AgentTools.tintNames)).
     - rename_app renames the app. Only call rename_app when the user explicitly asks to rename the app or gives it a new name. Never rename on your own initiative. The new name shows on the home-screen label after the next build.
     - run launches the app from the last successful build, watches it for a few seconds, and returns whether it stayed healthy or crashed (with the reason and top frames), plus the app's recent output. It needs a build with no edits since. Pass screenshot: true to also get an image of the app's screen and a list of its on-screen elements.
+    - test builds the app with its Tests/<name>.swift files (Swift Testing) and runs them, returning pass and fail counts and each failure with its Tests/<file>:line and values. It needs no build first; filter runs only tests whose name contains the text. Tests never ship in the app.
     - design_guide reads one topic of the built-in iOS design guide (the topics are listed under Design).
     - apple_docs looks up one page of Apple's live documentation by its path and returns it as text, with links to related pages.
     - write_asset creates or replaces a non-Swift file (name, contents, encoding text or base64). list_files also shows the assets with their sizes, read_file reads text assets, and delete_file removes them.

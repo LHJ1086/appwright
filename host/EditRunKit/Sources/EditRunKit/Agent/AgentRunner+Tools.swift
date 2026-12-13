@@ -44,6 +44,11 @@ extension AgentRunner {
                     pendingResults.append(.toolResult(toolUseID: call.id, text: text, isError: isError, screenshots: shots))
                     if isError { append(.toolError(name: call.name, message: text)) }
                 }
+            case .success(.test(let filter)):
+                append(.toolCall(name: call.name, target: filter))
+                guard let (text, isError) = await testTool(filter: filter) else { return .cancelled }
+                pendingResults.append(.toolResult(toolUseID: call.id, text: text, isError: isError))
+                if isError { append(.toolError(name: call.name, message: text)) }
             case .success(.designGuide(let topic)):
                 append(.toolCall(name: call.name, target: topic))
                 let (text, isError) = readGuide(topic)

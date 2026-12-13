@@ -144,16 +144,16 @@ private func message(_ result: Result<ToolCall, ToolInputError>) -> String? {
     }
 
     @Test func specsAreStrictAndMatchTheValidator() {
-        #expect(AgentTools.specs.map(\.name) == ["list_files", "read_file", "write_file", "edit_file", "delete_file", "build", "set_app_icon", "rename_app", "set_build_setting", "run", "design_guide", "apple_docs", "write_asset", "download_asset", "view_attachment", "add_to_app", "add_package", "remove_package", "read_page", "grep_files", "update_notes", "ask_user", "request_network_access"])
+        #expect(AgentTools.specs.map(\.name) == ["list_files", "read_file", "write_file", "edit_file", "delete_file", "build", "set_app_icon", "rename_app", "set_build_setting", "run", "design_guide", "apple_docs", "write_asset", "download_asset", "view_attachment", "add_to_app", "add_package", "remove_package", "read_page", "grep_files", "update_notes", "test", "ask_user", "request_network_access"])
         for spec in AgentTools.specs {
             #expect(spec.inputSchema["additionalProperties"] == .bool(false))
             guard case .array(let required)? = spec.inputSchema["required"],
                   case .object(let props)? = spec.inputSchema["properties"] else {
                 Issue.record("schema shape for \(spec.name)"); continue
             }
-            // Every parameter is required except run's optional `seconds`, `screenshot` and `steps`, write_asset's `encoding` and set_app_icon's `name`, read_page's section, query and links, add_to_app's `as`, add_package's `version` and grep_files' `file`, `regex` and `max_results`.
+            // Every parameter is required except run's optional `seconds`, `screenshot` and `steps`, write_asset's `encoding` and set_app_icon's `name`, read_page's section, query and links, add_to_app's `as`, add_package's `version`, grep_files' `file`, `regex` and `max_results`, and test's `filter`.
             let optional: Set<String> = spec.name == "run" ? ["seconds", "screenshot", "steps"] : spec.name == "write_asset" ? ["encoding"] : spec.name == "set_app_icon" ? ["name"]
-                : spec.name == "read_page" ? ["section", "query", "links"] : spec.name == "add_to_app" ? ["as"] : spec.name == "add_package" ? ["version"] : spec.name == "grep_files" ? ["file", "regex", "max_results"] : []
+                : spec.name == "read_page" ? ["section", "query", "links"] : spec.name == "add_to_app" ? ["as"] : spec.name == "add_package" ? ["version"] : spec.name == "grep_files" ? ["file", "regex", "max_results"] : spec.name == "test" ? ["filter"] : []
             #expect(required.compactMap(\.stringValue).sorted() == props.map(\.key).filter { !optional.contains($0) }.sorted())
         }
     }
@@ -366,5 +366,14 @@ private func message(_ result: Result<ToolCall, ToolInputError>) -> String? {
             #expect(spec.description == parts[1])
             #expect(spec.inputSchema.serialized() == parts[2], "\(parts[0]) spec changed")
         }
+    }
+
+    @Test func testTakesAnOptionalFilterOfOneTo256Characters() {
+        #expect(ToolValidator.validate(name: "test", input: obj("{}")) == .success(.test(filter: nil)))
+        #expect(ToolValidator.validate(name: "test", input: obj(#"{"filter":"evenSplit"}"#)) == .success(.test(filter: "evenSplit")))
+        let longest = String(repeating: "a", count: 256)
+        #expect(ToolValidator.validate(name: "test", input: .object(["filter": .string(longest)])) == .success(.test(filter: longest)))
+        #expect(message(ToolValidator.validate(name: "test", input: obj(#"{"filter":""}"#))) != nil)
+        #expect(message(ToolValidator.validate(name: "test", input: .object(["filter": .string(longest + "a")]))) != nil)
     }
 }

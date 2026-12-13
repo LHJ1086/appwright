@@ -159,6 +159,8 @@ public struct ProjectToolExecutor {
                 return ToolOutcome(text: "request_network_access is handled by the runner.", isError: true)
             case .run:
                 return ToolOutcome(text: "run is handled by the runner.", isError: true)
+            case .test:
+                return ToolOutcome(text: "test is handled by the runner.", isError: true)
             case .designGuide, .appleDocs:
                 return ToolOutcome(text: "Design guidance is handled by the runner.", isError: true)
             case .writeAsset(let name, let contents, let encoding):
@@ -370,6 +372,11 @@ public struct ProjectToolExecutor {
     }
 
     /// `source` reads a project file by name, for the failing lines a failed build shows.
+    /// A failed build's text as the build tool gives it, with source lines read from this project.
+    func buildFailureText(_ diagnostics: [Diagnostic]) -> String {
+        BuildFeedback.failure(diagnostics, source: { [store, projectID] name in try? store.read(path: name, in: projectID) })
+    }
+
     private static func outcome(for result: AgentBuildResult, source: @escaping (String) -> String?) -> ToolOutcome {
         switch result {
         case .succeeded:

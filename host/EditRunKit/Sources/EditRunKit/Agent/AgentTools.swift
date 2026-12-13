@@ -23,6 +23,9 @@ public enum ToolCall: Equatable, Sendable {
     /// `screenshot` asks for an image of the app's screen near the end of the window.
     /// `steps` (already parsed) are driven in the guest once the window ends; empty means launch and watch only.
     case run(seconds: Int, screenshot: Bool = false, steps: [AgentRunStep] = [])
+    /// Builds the app with its `Tests/` files and runs them; `filter` (1 to 256 characters) picks tests by name.
+    /// The runner handles it: it needs no earlier build and leaves the app's last build alone.
+    case test(filter: String?)
     /// Reads one topic of the bundled design guide; the runner checks the topic, as the provider owns that message.
     case designGuide(topic: String)
     /// Looks up one Apple docs page by its DocC path (already validated and normalised).
@@ -202,9 +205,14 @@ public enum AgentTools {
         Definition(name: webSearchName,
                    description: "Search the web and return up to 5 results, each a title, a URL and a short snippet. Read a result with read_page. \(maxWebSearches) searches per request.",
                    parameters: [Parameter("query", "The search words, at most 400 characters.")]),
+        Definition(name: testName,
+                   description: "Build the app with its Tests/ files and run the tests (Swift Testing: import Testing, @Test, #expect). Returns how many passed and failed, then each failure with its test, Tests/<file>:line and the expectation with its values. Needs no build first and doesn't change the app's last build. Tests stop after 30 s.",
+                   parameters: [Parameter("filter", "Run only tests whose name contains this text, such as a test function or suite name. 1 to \(maxTestFilterLength) characters. Default: all tests.", isRequired: false)]),
     ]
 
     static let grepFilesName = "grep_files"
+    static let testName = "test"
+    static let maxTestFilterLength = 256
     public static let editFileName = "edit_file"
     static let updateNotesName = "update_notes"
     static let renameAppName = "rename_app"
@@ -243,14 +251,14 @@ public enum AgentTools {
     /// parameter budget (`StrictSchemaBudget`), `ClaudeRequest` demotes from the end of this list.
     static let strictToolPriority: [String] = [
         "write_file", editFileName, "run", AskUser.name, ReviewFindings.toolName, "set_app_icon", "write_asset",
-        "download_asset", addToAppName, addPackageName, readPageName, grepFilesName,
+        "download_asset", addToAppName, addPackageName, readPageName, grepFilesName, testName,
     ]
 
     /// Larger is lower priority; a name outside the policy ranks last.
     static func strictPriority(of name: String) -> Int { strictToolPriority.firstIndex(of: name) ?? strictToolPriority.count }
 
-    /// The tools that compile the project (`run` builds first).
-    static let buildToolNames: Set<String> = ["build", "run"]
+    /// The tools that compile the project (`run` builds first, `test` makes a tests build).
+    static let buildToolNames: Set<String> = ["build", "run", testName]
 
     /// Every tool name the model may call.
     static let toolNames = definitions.map(\.name) + [AskUser.name, RequestNetworkAccess.name]
@@ -443,6 +451,12 @@ public enum ToolValidator {
             case .success(let steps): return .success(.run(seconds: seconds, screenshot: booleans["screenshot"] ?? false, steps: steps))
             case .failure(let error): return .failure(ToolInputError("Invalid steps for run: \(error.message) Nothing was launched."))
             }
+        case AgentTools.testName:
+            guard let filter = strings["filter"] else { return .success(.test(filter: nil)) }
+            guard (1...AgentTools.maxTestFilterLength).contains(filter.count) else {
+                return .failure(ToolInputError("The filter must be 1 to \(AgentTools.maxTestFilterLength) characters. Leave it out to run every test."))
+            }
+            return .success(.test(filter: filter))
         case "list_files": return .success(.listFiles)
         case "read_file": return .success(.readFile(name: strings["name"]!))
         case "write_file": return .success(.writeFile(name: strings["name"]!, contents: strings["contents"]!))

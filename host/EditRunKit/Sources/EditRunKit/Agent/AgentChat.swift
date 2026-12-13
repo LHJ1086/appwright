@@ -99,6 +99,7 @@ public final class AgentChat {
     @ObservationIgnored private let persist: (AgentThread) throws -> Void
     @ObservationIgnored private let prepare: @MainActor () throws -> Void
     @ObservationIgnored private let runApp: AgentRunHandler?
+    @ObservationIgnored private let runTests: AgentTestHandler?
     @ObservationIgnored private let foregroundGate: (any AgentForegroundGate)?
     @ObservationIgnored private let reference: AgentReference?
     @ObservationIgnored private let web: AgentWeb?
@@ -140,7 +141,9 @@ public final class AgentChat {
                 runApp: AgentRunHandler? = nil, reference: AgentReference? = nil,
                 foregroundGate: (any AgentForegroundGate)? = nil, assets: (any AssetDownloading)? = nil,
                 web: AgentWeb? = nil, packages: (any AgentPackageManaging)? = nil, prefix: @escaping @Sendable () -> AgentPrefix = { .current },
-                imageReencoder: any ImageReencoding = ImageIOReencoder(), screenshotStore: (any ScreenshotStore)? = nil) {
+                imageReencoder: any ImageReencoding = ImageIOReencoder(), screenshotStore: (any ScreenshotStore)? = nil,
+                test: AgentTestHandler? = nil) {
+        self.runTests = test
         self.screenshotExpander = screenshotStore.map(ScreenshotExpander.init(store:))
         self.attachmentExpander = AttachmentExpander(store: store.attachmentStore(for: projectID), reencoder: imageReencoder)
         self.web = web
@@ -338,7 +341,7 @@ public final class AgentChat {
             onCheckpoint: { [weak self] messages in self?.checkpoint(messages) },
             runApp: runApp, reference: reference, foregroundGate: foregroundGate, assets: assets,
             web: web, requestStart: requestStart, prefix: thread.prefix ?? currentPrefix(), dropsMismatchedThinking: thread.dropsMismatchedThinking,
-            attachments: attachmentExpander, screenshots: screenshotExpander)
+            attachments: attachmentExpander, screenshots: screenshotExpander, test: runTests)
     }
 
     /// Cancels the running request, or, when the chat was reloaded mid-ask or mid-pause and has no runner, closes the
