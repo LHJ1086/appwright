@@ -34,7 +34,10 @@ OUT="$ROOT/work/dist/macro-plugins/$KIND"
 rm -rf "$OUT"; mkdir -p "$OUT"
 
 # 1. Sources: every plugin, the in-proc server, then the @rpath closure of both.
-srcs=("$PLUGINS"/*.dylib "$PLATHOST/libAppIntentSchemas.dylib" "$HOST/libSwiftInProcPluginServer.dylib")
+# Swift Testing's plugin sits in the toolchain's plugins/testing/; flatten it, since the app passes
+# one -plugin-path and the frontend looks there for lib<Module>.dylib by name.
+srcs=("$PLUGINS"/*.dylib "$HOST/plugins/testing"/*.dylib "$PLATHOST/libAppIntentSchemas.dylib"
+      "$HOST/libSwiftInProcPluginServer.dylib")
 for s in "${srcs[@]}"; do cp "$s" "$OUT/"; done
 while :; do
   added=0
