@@ -118,6 +118,7 @@ struct OnDeviceSwiftApp: App {
             }
             .environment(runtime)
             .environment(sdkSetup)
+            .environment(incomingP12)
             .sheet(isPresented: Bindable(sdkSetup).isPresentingSetup) { SDKSetupSheet().environment(sdkSetup) }
             // SideStore's and AltStore's certificate export calls back with appwright://certificate?cert=…&password=….
             // An agent link opens the project's sheet, a run link launches the app; anything else falls through to the runtime.

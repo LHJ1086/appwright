@@ -40,6 +40,13 @@ import Foundation
         #expect(!router.handle(file("a.zip")))
     }
 
+    @Test func receivePublishesAMislabelledFileTheInAppPickerChose() async {
+        let router = router()
+        await router.receive(file("Certificates.data"))
+        #expect(router.incoming?.name == "Certificates.data")
+        #expect(router.notice == nil)
+    }
+
     @Test func aReadFileBecomesTheIncomingImportWithItsName() async {
         let router = router()
         await router.receive(file("Team Cert.p12"))
@@ -59,7 +66,7 @@ import Foundation
         let router = router(read: { _ in throw Boom() })
         await router.receive(file("gone.p12"))
         #expect(router.incoming == nil)
-        #expect(router.notice == "Couldn't read that file.")
+        #expect(router.notice?.hasPrefix("Couldn't read that file: ") == true)
     }
 
     @Test func aCopyInAnAppFolderIsDeletedOnceRead() async {
