@@ -44,7 +44,7 @@ extension ImportMapper {
         let sources = flattenedSources(swift.filter { !notUTF8.contains($0.path) }, report: &report)
         guard !sources.isEmpty else { throw .noSwiftSources }
         report.warnings += try entryPointWarnings(sources, tree: tree)
-        let tests = testFiles(testCandidates, sources: sources, tree: tree, report: &report)
+        let tests = testFiles(testCandidates, sources: sources, tree: tree, skipsXCTest: true, report: &report)
 
         let assets = ImportAssetPlanner(tree: tree, limits: context.limits, sourceNames: sources.map(\.name)).plan(candidates)
         report.renames += assets.renames

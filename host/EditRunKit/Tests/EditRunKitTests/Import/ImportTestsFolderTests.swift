@@ -37,6 +37,20 @@ import Foundation
         #expect(mapping.plan.sources.map(\.name) == ["App.swift"])
     }
 
+    @Test func anOlderSwiftPMReposXCTestScaffoldingIsSkippedAndSaidSo() throws {
+        let mapping = try TreeFixture.map(TreeFixture.tree([
+            "Repo/App.swift": "@main struct A {}",
+            "Repo/Tests/TipTests.swift": testSource,
+            "Repo/Tests/LinuxMain.swift": "import XCTest\nimport RepoTests\nXCTMain([testCase(RepoTests.allTests)])\n",
+            "Repo/Tests/OldTests.swift": "import Foundation\n@testable import XCTest\nfinal class OldTests: XCTestCase {}\n",
+        ]))
+        #expect(mapping.plan.tests.map(\.name) == ["Tests/TipTests.swift"])
+        let skipped = Dictionary(mapping.report.skips.map { ($0.path, $0.reason) }, uniquingKeysWith: { a, _ in a })
+        #expect(skipped["Repo/Tests/LinuxMain.swift"] == .swiftPMTestScaffolding)
+        #expect(skipped["Repo/Tests/OldTests.swift"] == .swiftPMTestScaffolding)
+        #expect(ImportReport.SkipReason.swiftPMTestScaffolding.text.contains("XCTest"))
+    }
+
     @Test func shareSourceThenImportRoundTripsTheTests() throws {
         let exporting = try ImportFixture(suite: "ImportTestsFolderTests")
         let importing = try ImportFixture(suite: "ImportTestsFolderTests")
