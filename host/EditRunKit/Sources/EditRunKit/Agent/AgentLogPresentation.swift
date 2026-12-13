@@ -304,7 +304,7 @@ public enum AgentLogPresentation {
         case "delete_file": ("trash", "Deleting", "Delete")
         case "build": ("hammer", "Building", "Build")
         case "run": ("play.circle", "Running the app", "Run")
-        case AgentTools.testName: ("checkmark.seal", "Running tests", "Run tests")
+        case AgentTools.testName: ("diamond", "Running tests", "Run tests")
         case "design_guide": ("book", "Reading the design guide", "Read design guide")
         case "apple_docs": ("doc.text.magnifyingglass", "Looking up Apple docs", "Look up Apple docs")
         case "write_asset": ("doc.badge.plus", "Writing", "Write")
@@ -325,6 +325,7 @@ public enum AgentLogPresentation {
     }
 
     /// The `test` card, styled like the run card: counts lead, and a timeout or crash names the test it stopped in.
+    /// Diamonds, as in Xcode's test navigator, so a passing run never reads as the green seal of a built app.
     private static func testRow(id: Int, passed: Int, failed: Int, outcome: TestRunResult.Outcome,
                                 runningTest: String?) -> AgentLogRow {
         let counts = failed > 0 ? "\(passed) passed, \(failed) failed" : "\(passed) passed"
@@ -333,13 +334,13 @@ public enum AgentLogPresentation {
         let detail = stoppedIn.isEmpty ? nil : stoppedIn
         let (symbol, tone, title): (String, AgentLogRow.Tone, String) = switch outcome {
         case .passed, .failed:
-            failed == 0 ? ("checkmark.seal.fill", .success, "Ran tests: \(counts)") : ("xmark.seal.fill", .failure, "Ran tests: \(counts)")
+            failed == 0 ? ("checkmark.diamond.fill", .success, "Ran tests: \(counts)") : ("xmark.diamond.fill", .failure, "Ran tests: \(counts)")
         case .timedOut: ("clock.badge.exclamationmark", .failure, "Tests timed out")
         case .crashed: ("exclamationmark.octagon.fill", .failure, "Tests crashed")
         case .launchFailed: ("exclamationmark.octagon.fill", .failure, "Tests didn't launch")
         case .buildFailed: ("xmark.circle.fill", .failure, "Tests didn't build")
         case .interrupted: ("pause.circle.fill", .warning, "Tests interrupted")
-        case .unavailable: ("checkmark.seal", .neutral, "Tests not available")
+        case .unavailable: ("diamond", .neutral, "Tests not available")
         }
         let shownDetail = outcome == .passed || outcome == .failed ? nil : detail
         return AgentLogRow(id: id, symbol: symbol, tone: tone, title: title, detail: shownDetail)
