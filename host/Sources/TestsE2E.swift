@@ -1,0 +1,107 @@
+#if DEBUG
+import EditRunKit
+import Foundation
+
+/// Guest tests spike (`-tests-e2e app|tests [-tests-e2e-filter <name>] [-tests-e2e-touch]`): one build of the bundled
+/// `Samples/tests` project through the real `BuildService`, in app or tests mode. The project is kept between launches
+/// so the module cache stays warm; `-tests-e2e-touch` appends a comment to Model.swift so the build isn't skipped.
+/// Writes `Documents/tests-e2e/<mode>.json` (the outcome and the guest's path), then the app exits.
+/// `-tests-e2e-rounds <n>` (with `-tests-e2e tests`) instead alternates n touched app and tests builds in this one process,
+/// as an editing user would, and writes `rounds.json` with each build's compile+link ms.
+/// `scripts/sim-tests-e2e.sh` installs and runs the guest.
+struct TestsE2E {
+    static let flag = "-tests-e2e"
+    static let projectName = "Tests E2E"
+
+    let mode: BuildMode
+    let modeName: String
+    let touch: Bool
+    var rounds: Int? = nil
+
+    static func fromLaunchArguments(_ args: [String]) -> TestsE2E? {
+        guard let i = args.firstIndex(of: flag), i + 1 < args.count else { return nil }
+        let filter = args.firstIndex(of: "-tests-e2e-filter").flatMap { args.indices.contains($0 + 1) ? args[$0 + 1] : nil }
+        switch args[i + 1] {
+        case "app": return TestsE2E(mode: .app, modeName: "app", touch: args.contains("-tests-e2e-touch"))
+        case "tests":
+            let rounds = args.firstIndex(of: "-tests-e2e-rounds").flatMap { args.indices.contains($0 + 1) ? Int(args[$0 + 1]) : nil }
+            return TestsE2E(mode: .tests(filter: filter), modeName: "tests", touch: args.contains("-tests-e2e-touch"), rounds: rounds)
+        default: return nil
+        }
+    }
+
+    struct Record: Encodable {
+        let mode: String
+        let status: String
+        let message: String?
+        let appPath: String?
+        let bundleId: String?
+        let phases: [PhaseTiming]
+        let diagnostics: [Diagnostic]
+        let runDirectory: String?
+        let setupError: String?
+    }
+
+    struct Round: Encodable { let app: Int; let tests: Int; let appStatus: String; let testsStatus: String }
+
+    /// Compile + link ms of one touched build in this process.
+    private func timedBuild(_ mode: BuildMode, paths: BuildPaths, service: BuildService) async throws -> (Int, String) {
+        let id = try TestsE2E(mode: mode, modeName: "", touch: true)
+            .prepareProject(store: ProjectStore(root: paths.projectsRoot), samples: paths.resources.appendingPathComponent("Samples/tests"))
+        let outcome = await service.build(projectID: id, buildNumber: Int(Date().timeIntervalSince1970) % 100_000, mode: mode)
+        let ms = outcome.phases.filter { [.frontend, .link].contains($0.phase) }.reduce(0) { $0 + $1.milliseconds }
+        return (Int(ms), outcome.status.rawValue)
+    }
+
+    func run() async {
+        let paths = BuildPaths.live()
+        if let rounds {
+            let service = BuildService(paths: paths)
+            var out: [Round] = []
+            for _ in 0..<rounds {
+                guard let app = try? await timedBuild(.app, paths: paths, service: service),
+                      let tests = try? await timedBuild(mode, paths: paths, service: service) else { break }
+                out.append(Round(app: app.0, tests: tests.0, appStatus: app.1, testsStatus: tests.1))
+            }
+            let dir = Runner.live().documents.appendingPathComponent("tests-e2e")
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try? JSONEncoder().encode(out).write(to: dir.appendingPathComponent("rounds.json"), options: .atomic)
+            return
+        }
+        let out = Runner.live().documents.appendingPathComponent("tests-e2e")
+        try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        let record: Record
+        do {
+            let id = try prepareProject(store: ProjectStore(root: paths.projectsRoot), samples: paths.resources.appendingPathComponent("Samples/tests"))
+            let outcome = await BuildService(paths: paths).build(projectID: id, buildNumber: Int(Date().timeIntervalSince1970) % 100_000, mode: mode)
+            record = Record(mode: modeName, status: outcome.status.rawValue, message: outcome.message, appPath: outcome.guest?.appPath,
+                            bundleId: outcome.guest?.bundleId, phases: outcome.phases, diagnostics: outcome.diagnostics,
+                            runDirectory: outcome.runDirectory, setupError: nil)
+        } catch {
+            record = Record(mode: modeName, status: "setupFailed", message: nil, appPath: nil, bundleId: nil, phases: [],
+                            diagnostics: [], runDirectory: nil, setupError: "\(error)")
+        }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try? encoder.encode(record).write(to: out.appendingPathComponent("\(modeName).json"), options: .atomic)
+    }
+
+    /// The sample's top-level files become the project's files; its `Tests/` folder is copied as is.
+    fileprivate func prepareProject(store: ProjectStore, samples: URL) throws -> UUID {
+        let fm = FileManager.default
+        let project = try store.list().projects.first { $0.name == Self.projectName } ?? store.create(name: Self.projectName)
+        let dir = store.directory(project.id)
+        let files = try fm.contentsOfDirectory(atPath: samples.path).filter { $0.hasSuffix(".swift") }.sorted()
+        for name in files {
+            let text = try String(contentsOf: samples.appendingPathComponent(name), encoding: .utf8)
+            let contents = touch && name == "Model.swift" ? text + "// touch \(Date().timeIntervalSince1970)\n" : text
+            if (try? store.read(file: name, in: project.id)) == nil { _ = try store.addFile(project.id, name: name, contents: contents) }
+            else { try store.write(file: name, contents: contents, in: project.id) }
+        }
+        let tests = dir.appendingPathComponent(BuildMode.testsFolder)
+        try? fm.removeItem(at: tests)
+        try fm.copyItem(at: samples.appendingPathComponent(BuildMode.testsFolder), to: tests)
+        return project.id
+    }
+}
+#endif

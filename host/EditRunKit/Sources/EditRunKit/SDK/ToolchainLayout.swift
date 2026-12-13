@@ -34,11 +34,18 @@ public struct ToolchainLayout: Sendable {
                             compilerID: String) throws -> BuildEnvironment {
         let device = platform == .device
         let res = resources.appendingPathComponent("ResourceDir").path
+        let testing = resources.appendingPathComponent(Self.testingFolder)
         return BuildEnvironment(
             triple: device ? "arm64-apple-ios\(minOS)" : "arm64-apple-ios\(minOS)-simulator",
             sdk: try sdkPath(for: platform), resourceDir: res, moduleCachePath: moduleCache.path,
             pluginServerPath: frameworks.appendingPathComponent("libSwiftInProcPluginServer.dylib").path,
             pluginPath: frameworks.path, linkPlatform: device ? "ios" : "ios-simulator", minOS: minOS, sdkVersion: sdkVersion,
-            clangRuntime: "\(res)/\(device ? "libclang_rt.ios.a" : "libclang_rt.iossim.a")", compilerID: compilerID)
+            clangRuntime: "\(res)/\(device ? "libclang_rt.ios.a" : "libclang_rt.iossim.a")", compilerID: compilerID,
+            testingFrameworksPath: FileManager.default.fileExists(atPath: testing.appendingPathComponent("Testing.framework").path)
+                ? testing.path : nil)
     }
+
+    /// Spike: Swift Testing's runtime, bundled in simulator builds (scripts/spike/stage-testing.sh). Phase 1 fetches the
+    /// device copy with the SDK.
+    public static let testingFolder = "Testing"
 }
