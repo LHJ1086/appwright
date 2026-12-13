@@ -199,9 +199,9 @@ private func record(outcome: String = "succeeded", detail: String? = nil) -> Age
 }
 
 @Suite struct EvalPromptsTests {
-    @Test func tenDistinctNonEmptySingleLinePrompts() {
-        #expect(EvalPrompts.all.count == 10)
-        #expect(Set(EvalPrompts.all).count == 10)
+    @Test func twelveDistinctNonEmptySingleLinePrompts() {
+        #expect(EvalPrompts.all.count == 12)
+        #expect(Set(EvalPrompts.all).count == 12)
         for p in EvalPrompts.all {
             #expect(!p.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             #expect(!p.contains("\n"))
