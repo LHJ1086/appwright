@@ -65,7 +65,8 @@ extension ProjectImporter {
         try store.replaceSources(of: id, with: sources)
 
         try replaceStepHook(.assets)
-        try swapAssets(from: source.appendingPathComponent(ProjectAssetStore.folderName), into: store.assetStore(for: id).directory)
+        try swapFolder(from: source.appendingPathComponent(ProjectAssetStore.folderName), into: store.assetStore(for: id).directory)
+        try swapFolder(from: source.appendingPathComponent(BuildMode.testsFolder), into: target.appendingPathComponent(BuildMode.testsFolder))
 
         try replaceStepHook(.packages)
         try replaceFile(source.appendingPathComponent(PackagesResolved.fileName), at: target.appendingPathComponent(PackagesResolved.fileName))
@@ -82,9 +83,10 @@ extension ProjectImporter {
     }
 
     /// Moves the old folder aside, the new one in, then deletes the old one; a failed move puts the old one back.
-    private func swapAssets(from incoming: URL, into assets: URL) throws {
+    /// Replaces the folder `assets` (Assets/ or Tests/) with `incoming`, or removes it when there is none.
+    private func swapFolder(from incoming: URL, into assets: URL) throws {
         let fm = FileManager.default
-        let aside = assets.deletingLastPathComponent().appendingPathComponent("Assets.replaced-\(UUID().uuidString)")
+        let aside = assets.deletingLastPathComponent().appendingPathComponent("\(assets.lastPathComponent).replaced-\(UUID().uuidString)")
         let hadAssets = fm.fileExists(atPath: assets.path)
         if hadAssets { try fm.moveItem(at: assets, to: aside) }
         do {

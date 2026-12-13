@@ -46,6 +46,17 @@ import Foundation
         #expect(paths.count == expected.count)
     }
 
+    @Test func theTestsFolderIsSharedButNeverThroughALink() throws {
+        let fx = try makeFixture()
+        try fx.store.write(path: "Tests/CardTests.swift", contents: "import Testing\n", in: fx.project.id)
+        let paths = try SourceArchive.entries(project: fx.project, dir: fx.dir).map(\.path)
+        #expect(paths.contains("Weather Card/Tests/CardTests.swift"))
+
+        try FileManager.default.createSymbolicLink(at: fx.dir.appendingPathComponent("Tests/Link.swift"),
+                                                   withDestinationURL: fx.dir.appendingPathComponent("agent/thread.json"))
+        #expect(throws: SourceArchiveError.symlink) { try SourceArchive.entries(project: fx.project, dir: fx.dir) }
+    }
+
     @Test func theManifestIsVersionTwoWithTheProjectsFields() throws {
         let fx = try makeFixture()
         let entry = try #require(try SourceArchive.entries(project: fx.project, dir: fx.dir).first { $0.path.hasSuffix("project.json") })

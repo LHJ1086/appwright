@@ -55,6 +55,8 @@ public struct ImportPlan: Equatable, Sendable {
     public var notes: String?
     /// Packages to resolve at commit (best-effort imports only).
     public var packages: [PackageRequest]
+    /// Test files: `name` is `Tests/<name>.swift`. They never enter `sources` or the file order.
+    public var tests: [File] = []
 }
 
 public struct ImportMapping: Equatable, Sendable {

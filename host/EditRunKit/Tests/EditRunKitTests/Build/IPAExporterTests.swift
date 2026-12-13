@@ -278,4 +278,18 @@ import CryptoKit
         let root = URL(fileURLWithPath: "/x/Exports")
         #expect(ExportCache.directory(for: UUID(), in: root) != ExportCache.directory(for: UUID(), in: root))
     }
+
+    /// Only app builds are exported: a bundle carrying Swift Testing (a tests build) is refused, never shipped.
+    @Test func aBundleWithTestingFrameworksIsNeverExported() throws {
+        let dir = try scratch()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let app = try makeApp(in: dir)
+        let framework = app.appendingPathComponent("Frameworks/Testing.framework")
+        try FileManager.default.createDirectory(at: framework, withIntermediateDirectories: true)
+        try Data("bin".utf8).write(to: framework.appendingPathComponent("Testing"))
+        #expect(throws: ExportError.includesTests) {
+            try exporter(dir).export(app: app, appName: "Timer", bundleVersion: "1")
+        }
+        #expect(try contentsOrEmpty(dir.appendingPathComponent("Exports")).isEmpty)
+    }
 }

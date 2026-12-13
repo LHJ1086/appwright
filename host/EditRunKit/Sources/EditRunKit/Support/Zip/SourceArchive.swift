@@ -91,6 +91,27 @@ public enum SourceArchiveError: Error, Equatable, LocalizedError {
 public enum SourceArchive {
     public static let manifestName = "project.json"
 
+    /// `Tests/<name>.swift`, each a plain file: a link or anything else there fails the share, as elsewhere.
+    static func testEntries(dir: URL, under folder: String) throws -> [ZipWriter.Entry] {
+        let tests = dir.appendingPathComponent(BuildMode.testsFolder)
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: tests.path) else { return [] }
+        var entries: [ZipWriter.Entry] = []
+        for name in names.sorted() where name.hasSuffix(".swift") {
+            let url = tests.appendingPathComponent(name)
+            guard let type = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.type] as? FileAttributeType else {
+                throw SourceArchiveError.unreadable
+            }
+            switch type {
+            case .typeSymbolicLink: throw SourceArchiveError.symlink
+            case .typeRegular: break
+            default: throw SourceArchiveError.notPlainFile
+            }
+            guard let path = try? ProjectPath("\(BuildMode.testsFolder)/\(name)"), path.isTest else { continue }
+            entries.append(.file("\(folder)/\(path.path)", url: url, executable: false))
+        }
+        return entries
+    }
+
     /// The suggested file name: `<Name>-source.zip`, with path separators made safe.
     public static func fileName(for project: Project) -> String { folderName(for: project) + "-source.zip" }
 
@@ -100,6 +121,7 @@ public enum SourceArchive {
         for name in project.fileOrder {
             entries.append(.file("\(folder)/\(name)", url: dir.appendingPathComponent(name), executable: false))
         }
+        entries += try testEntries(dir: dir, under: folder)
         do {
             let assets = dir.appendingPathComponent(ProjectAssetStore.folderName)
             entries += try BundleZipEntries.entries(of: assets, under: "\(folder)/\(ProjectAssetStore.folderName)", limits: .source)
