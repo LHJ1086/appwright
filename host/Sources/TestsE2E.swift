@@ -2,7 +2,7 @@
 import EditRunKit
 import Foundation
 
-/// Guest tests spike (`-tests-e2e app|tests [-tests-e2e-filter <name>] [-tests-e2e-touch]`): one build of the bundled
+/// Guest tests spike (`-tests-e2e app|tests [-tests-e2e-touch]`): one build of the bundled
 /// `Samples/tests` project through the real `BuildService`, in app or tests mode. The project is kept between launches
 /// so the module cache stays warm; `-tests-e2e-touch` appends a comment to Model.swift so the build isn't skipped.
 /// Writes `Documents/tests-e2e/<mode>.json` (the outcome and the guest's path), then the app exits.
@@ -20,12 +20,11 @@ struct TestsE2E {
 
     static func fromLaunchArguments(_ args: [String]) -> TestsE2E? {
         guard let i = args.firstIndex(of: flag), i + 1 < args.count else { return nil }
-        let filter = args.firstIndex(of: "-tests-e2e-filter").flatMap { args.indices.contains($0 + 1) ? args[$0 + 1] : nil }
         switch args[i + 1] {
         case "app": return TestsE2E(mode: .app, modeName: "app", touch: args.contains("-tests-e2e-touch"))
         case "tests":
             let rounds = args.firstIndex(of: "-tests-e2e-rounds").flatMap { args.indices.contains($0 + 1) ? Int(args[$0 + 1]) : nil }
-            return TestsE2E(mode: .tests(filter: filter), modeName: "tests", touch: args.contains("-tests-e2e-touch"), rounds: rounds)
+            return TestsE2E(mode: .tests, modeName: "tests", touch: args.contains("-tests-e2e-touch"), rounds: rounds)
         default: return nil
         }
     }
@@ -40,6 +39,14 @@ struct TestsE2E {
         let diagnostics: [Diagnostic]
         let runDirectory: String?
         let setupError: String?
+        /// The project's LastBuild (finish time and summary) before and after this build.
+        var lastBuildBefore: String? = nil
+        var lastBuildAfter: String? = nil
+    }
+
+    private static func lastBuildStamp(_ store: ProjectStore, _ id: UUID) -> String {
+        guard let last = try? store.lastBuild(id) else { return "none" }
+        return "\(last.finishedAt.timeIntervalSince1970) \(last.summary)"
     }
 
     struct Round: Encodable { let app: Int; let tests: Int; let appStatus: String; let testsStatus: String }
@@ -72,11 +79,14 @@ struct TestsE2E {
         try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
         let record: Record
         do {
-            let id = try prepareProject(store: ProjectStore(root: paths.projectsRoot), samples: paths.resources.appendingPathComponent("Samples/tests"))
+            let store = ProjectStore(root: paths.projectsRoot)
+            let id = try prepareProject(store: store, samples: paths.resources.appendingPathComponent("Samples/tests"))
+            let before = Self.lastBuildStamp(store, id)
             let outcome = await BuildService(paths: paths).build(projectID: id, buildNumber: Int(Date().timeIntervalSince1970) % 100_000, mode: mode)
             record = Record(mode: modeName, status: outcome.status.rawValue, message: outcome.message, appPath: outcome.guest?.appPath,
                             bundleId: outcome.guest?.bundleId, phases: outcome.phases, diagnostics: outcome.diagnostics,
-                            runDirectory: outcome.runDirectory, setupError: nil)
+                            runDirectory: outcome.runDirectory, setupError: nil,
+                            lastBuildBefore: before, lastBuildAfter: Self.lastBuildStamp(store, id))
         } catch {
             record = Record(mode: modeName, status: "setupFailed", message: nil, appPath: nil, bundleId: nil, phases: [],
                             diagnostics: [], runDirectory: nil, setupError: "\(error)")

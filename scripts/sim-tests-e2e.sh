@@ -19,6 +19,7 @@ CHECK="$ROOT/scripts/spike/check-test-events.py"
 POLL_SECONDS=1
 MAX_POLLS=600
 GUEST_SETTLE_SECONDS=4
+GUEST_RUN_TIMEOUT_SECONDS=90  # a hung test (e.g. one waiting on a run loop that never turns) fails the run, not the script
 FAILING_LINE=$(grep -n '3,3,3\]' "$ROOT/samples/tests/Tests/TipTests.swift" | head -1 | cut -d: -f1)
 
 mkdir -p "$OUT"
@@ -55,7 +56,9 @@ run_guest() {
   rm -f "$events"
   xcrun simctl terminate "$UDID" "$bid" >/dev/null 2>&1 || true
   SIMCTL_CHILD_OSW_TEST_EVENTS="$events" SIMCTL_CHILD_OSW_TEST_FILTER="$filter" \
-    xcrun simctl launch --console-pty --terminate-running-process "$UDID" "$bid" > "$OUT/$name.console.txt" 2>&1 || true
+    timeout "$GUEST_RUN_TIMEOUT_SECONDS" xcrun simctl launch --console-pty --terminate-running-process "$UDID" "$bid" \
+    > "$OUT/$name.console.txt" 2>&1 || true
+  xcrun simctl terminate "$UDID" "$bid" >/dev/null 2>&1 || true
   cp "$events" "$OUT/$name.jsonl" 2>/dev/null || { echo "no events written ($name); console:"; tail -20 "$OUT/$name.console.txt"; exit 1; }
   echo "$OUT/$name.jsonl"
 }
@@ -103,22 +106,28 @@ EOF
   exit 0
 fi
 
+# Checks after a successful build record a failure and carry on, so one run reports every regression.
+failures=()
+expect() { local what=$1; shift; "$@" || failures+=("$what"); }
+
 # 1. tests build -> install -> full run, filtered run, plain launch
 r=$(build tests); require_success "$r"; cp "$r" "$OUT/tests-build.json"
+# A tests build leaves the project's last (app) build, and its "Built #N" line, alone.
+expect "tests build changed LastBuild" test "$(field "$r" lastBuildBefore)" = "$(field "$r" lastBuildAfter)"
 app=$(field "$r" appPath); bid=$(field "$r" bundleId)
 echo "tests build: $app ($(compile_link_ms "$r") ms compile+link)"
 ls "$app/Frameworks" | tee "$OUT/tests-frameworks.txt"
 xcrun simctl uninstall "$UDID" "$bid" >/dev/null 2>&1 || true
 xcrun simctl install "$UDID" "$app"
 full=$(run_guest "$app" "$bid" full)
-python3 -I "$CHECK" "$full" --passed 4 --failed 1 --failing roundingBugOnPurpose --failing-line "$FAILING_LINE" \
-  --captured "[4, 3, 3]" --main-actor modelDrivesAView | tee "$OUT/check-full.txt"
+expect "full run" python3 -I "$CHECK" "$full" --passed 6 --failed 1 --failing roundingBugOnPurpose \
+  --failing-line "$FAILING_LINE" --captured "[4, 3, 3]" --main-actor modelDrivesAView
 one=$(run_guest "$app" "$bid" filtered evenSplit)
-python3 -I "$CHECK" "$one" --tests 1 --passed 1 --failed 0 | tee "$OUT/check-filtered.txt"
+expect "filtered run (evenSplit only, not evenSplitOfOne)" python3 -I "$CHECK" "$one" --tests 1 --passed 1 --failed 0
 xcrun simctl terminate "$UDID" "$bid" >/dev/null 2>&1 || true
 xcrun simctl launch "$UDID" "$bid" >/dev/null
 sleep $GUEST_SETTLE_SECONDS
-xcrun simctl spawn "$UDID" launchctl list | grep -F "$bid" || { echo "guest not running without OSW_TEST_EVENTS"; exit 1; }
+expect "guest not running without OSW_TEST_EVENTS" bash -c "xcrun simctl spawn '$UDID' launchctl list | grep -F '$bid'"
 xcrun simctl io "$UDID" screenshot "$OUT/tests-build-app-mode.png" >/dev/null
 xcrun simctl terminate "$UDID" "$bid" >/dev/null 2>&1 || true
 tests_kb=$(du -sk "$app" | cut -f1)
@@ -132,6 +141,7 @@ fws=$( (ls "$app/Frameworks" 2>/dev/null || true) | wc -l | tr -d ' ')
 app_kb=$(du -sk "$app" | cut -f1)
 echo "app build: Testing references $leaks, Frameworks entries $fws; guest size app ${app_kb} KB, tests ${tests_kb} KB" \
   | tee "$OUT/app-build-check.txt"
-[ "$leaks" = 0 ] && [ "$fws" = 0 ] || { echo "app build carries Testing"; exit 1; }
+expect "app build carries Testing" test "$leaks" = 0 -a "$fws" = 0
 xcrun simctl uninstall "$UDID" "$bid" >/dev/null 2>&1 || true
+if [ ${#failures[@]} -gt 0 ]; then printf 'FAIL: %s\n' "${failures[@]}"; exit 1; fi
 echo "OK sim-tests-e2e"

@@ -115,7 +115,8 @@ actor BuildService {
                 continuation.resume(returning: outcome)
             }
         }
-        pipeline.recordLastBuild(outcome)
+        // LastBuild (and the project's "Built #N" line) describes the app; a tests build leaves it alone.
+        if !mode.isTests { pipeline.recordLastBuild(outcome) }
         return outcome
     }
 }
@@ -181,9 +182,9 @@ struct BuildPipeline: Sendable {
             try? fm.removeItem(at: work)
             try fm.createDirectory(at: work, withIntermediateDirectories: true)
             var snapshot = try store.snapshotSources(of: projectID, to: snapshotDir, mode: mode)
-            if case .tests(let filter) = mode {
+            if mode.isTests {
                 let main = snapshotDir.appendingPathComponent(BuildMode.testMainFileName)
-                try GuestTestMain.source(filter: filter).write(to: main, atomically: true, encoding: .utf8)
+                try GuestTestMain.source().write(to: main, atomically: true, encoding: .utf8)
                 snapshot.append(main)
             }
             sources = snapshot
