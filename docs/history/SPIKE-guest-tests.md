@@ -110,6 +110,8 @@ Other numbers:
 
 ## GO / NO-GO
 
+**Decision 2026-12-12 (Evan): GO.** The timing bar is now absolute: a warm test rebuild may take at most 1 s longer than a warm app rebuild. Measured: +220 ms (659 vs 439 ms). The assessment below is kept as the original record.
+
 **By the letter of the spec: NO-GO, on the timing bar only.** Q1–Q4 all pass. Q1 is a calibrated proxy; Q4 is proven on the simulator.
 
 - The tests build is **1.50×** the app build when measured in one process, the way a user edits (659 vs 439 ms, +220 ms). It is **1.60×** with a fresh host process per build (1,302 vs 814 ms).

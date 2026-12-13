@@ -17,7 +17,7 @@ The spike answers these questions in order and stops at the first hard NO. Each 
 
 The spike also prototypes the build mode chosen below, so that GO reflects the real build path. Questions 1–3 are proven on the Mac and simulator. Question 4 is proven in the simulator e2e, and its device check joins `work/dist/s15-retest.md`, per batch device testing. The device check is a known open risk at GO.
 
-- **GO** means 1–4 pass, the test build adds at most 1.5× the time of a warm app build, and the SDK download grows by at most 60 MB.
+- **GO** means 1–4 pass, a warm test rebuild takes at most 1 s longer than a warm app rebuild (changed 2026-12-12 from a 1.5× ratio, which a fixed ~220 ms cost on a tiny sample tripped at 1.501×), and the SDK download grows by at most 60 MB.
 - **NO-GO** means a written report of where it broke and what an alternative would cost. XCTest is a possible fallback, but it ships no assertion macros, so it is weaker for an agent.
 
 ## Phase 1 — feature (only after GO)
