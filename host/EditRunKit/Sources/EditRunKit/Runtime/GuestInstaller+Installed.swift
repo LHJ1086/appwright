@@ -18,7 +18,7 @@ extension GuestInstaller {
         guard Self.isSafeBundleId(bundleId) else { throw GuestInstallerError.invalidBundleId }
         guard let appURL = resolvedAppURL(bundleId: bundleId) else { throw GuestInstallerError.notInstalled }
         let infoURL = appURL.appendingPathComponent("LCAppInfo.plist")
-        guard let dataUUID = existingDataUUID(at: appURL),
+        guard let dataUUID = ownedDataUUID(bundleId: bundleId, appURL: appURL),
               let executable = Self.plist(at: appURL.appendingPathComponent("Info.plist"))?["CFBundleExecutable"] as? String,
               let installedAt = (try? fileManager.attributesOfItem(atPath: infoURL.path))?[.modificationDate] as? Date
         else { throw GuestInstallerError.notInstalled }

@@ -176,6 +176,7 @@ import Foundation
         let guest = try installer.install(app: try builtApp("v1"), bundleId: "studio.blackpaw.guest.hello")
         let bad = try PropertyListSerialization.data(fromPropertyList: ["LCDataUUID": "../x"], format: .binary, options: 0)
         try bad.write(to: guest.appURL.appendingPathComponent("LCAppInfo.plist"))
+        try fm.removeItem(at: GuestInstaller.ownershipURL(root: docs))  // an install from before the host kept records
         #expect(throws: GuestInstallerError.notInstalled) {
             try installer.installed(bundleId: "studio.blackpaw.guest.hello")
         }
@@ -214,5 +215,48 @@ import Foundation
         #expect(try Data(contentsOf: app.appURL.appendingPathComponent("Hello")) == Data("app".utf8))
         #expect(try Data(contentsOf: saved) == Data("user data".utf8))
         #expect(try appInfo(app)["LCDataUUID"] as? String == app.dataUUID)
+    }
+
+    func plantDataUUID(_ uuid: String, in guest: InstalledGuest) throws {
+        let url = guest.appURL.appendingPathComponent("LCAppInfo.plist")
+        var info = try appInfo(guest)
+        info["LCDataUUID"] = uuid
+        info["LCContainers"] = [["folderName": uuid, "name": uuid]]
+        try PropertyListSerialization.data(fromPropertyList: info, format: .binary, options: 0).write(to: url)
+    }
+
+    /// Agent-written tests run in the tests slot and can write its LCAppInfo.plist: naming the app's container there
+    /// must never hand them the user's data on the next install.
+    @Test func aTamperedTestsSlotPlistNeverMapsToTheAppsContainer() throws {
+        let installer = GuestInstaller(root: docs)
+        let appID = "studio.blackpaw.guest.hello"
+        let testsID = BuildMode.testsBundleID(for: appID)
+        let app = try installer.install(app: try builtApp("app"), bundleId: appID)
+        let first = try installer.install(app: try builtApp("tests"), bundleId: testsID)
+
+        try plantDataUUID(app.dataUUID, in: first)
+        let again = try installer.install(app: try builtApp("tests"), bundleId: testsID)
+        #expect(again.dataUUID == first.dataUUID, "the slot keeps the container the host recorded for it")
+        #expect(try installer.installed(bundleId: testsID).guest.dataUUID == first.dataUUID)
+
+        // Even with no host record for the slot (lost or never written), the plist is never trusted for the tests slot.
+        try fm.removeItem(at: GuestInstaller.ownershipURL(root: docs))
+        try plantDataUUID(app.dataUUID, in: again)
+        let fresh = try installer.install(app: try builtApp("tests"), bundleId: testsID)
+        #expect(fresh.dataUUID != app.dataUUID)
+        #expect(try appInfo(fresh)["LCDataUUID"] as? String == fresh.dataUUID)
+        #expect(try installer.install(app: try builtApp("app"), bundleId: appID).dataUUID == app.dataUUID)
+    }
+
+    @Test func aContainerRecordedForAnotherSlotIsNeverReused() throws {
+        let installer = GuestInstaller(root: docs)
+        let appID = "studio.blackpaw.guest.hello"
+        let app = try installer.install(app: try builtApp("app"), bundleId: appID)
+        // An app installed before the host kept records: its plist is adopted once, unless another slot owns that UUID.
+        try fm.removeItem(at: GuestInstaller.ownershipURL(root: docs))
+        let other = try installer.install(app: try builtApp("other"), bundleId: "studio.blackpaw.guest.other")
+        try plantDataUUID(app.dataUUID, in: other)
+        #expect(try installer.install(app: try builtApp("app"), bundleId: appID).dataUUID == app.dataUUID)
+        #expect(try installer.install(app: try builtApp("other"), bundleId: "studio.blackpaw.guest.other").dataUUID != app.dataUUID)
     }
 }

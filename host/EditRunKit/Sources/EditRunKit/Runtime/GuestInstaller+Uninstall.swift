@@ -43,6 +43,7 @@ extension GuestInstaller {
         }
 
         try fileManager.removeItem(at: appURL)
+        try releaseContainer(bundleId: bundleId)
         try removePristine(bundleId: bundleId)
         for name in removable {
             try fileManager.removeItem(at: dataURL.appendingPathComponent(name, isDirectory: true))
@@ -63,7 +64,7 @@ extension GuestInstaller {
     }
 
     /// Normalised UUIDs referenced by every other installed bundle's `LCAppInfo.plist`.
-    private func sharedContainerUUIDs(excluding bundleId: String) -> Set<String> {
+    func sharedContainerUUIDs(excluding bundleId: String) -> Set<String> {
         var uuids = Set<String>()
         for other in installedBundleIDs() where other != bundleId {
             let info = Self.plist(at: applicationsURL.appendingPathComponent("\(other).app/LCAppInfo.plist"))

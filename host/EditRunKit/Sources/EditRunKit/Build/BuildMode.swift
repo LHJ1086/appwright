@@ -21,6 +21,7 @@ public enum BuildMode: Equatable, Sendable {
     /// touches its data.
     public static let testsBundleSuffix = ".appwright-tests"
     public static func testsBundleID(for appID: String) -> String { appID + testsBundleSuffix }
+    public static func isTestsBundleID(_ bundleID: String) -> Bool { bundleID.hasSuffix(testsBundleSuffix) }
 
     /// Whether `source` belongs only to a tests build: anything under `Tests/`, and the generated main.
     static func isTestOnly(_ source: URL) -> Bool {
