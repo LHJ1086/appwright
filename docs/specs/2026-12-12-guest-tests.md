@@ -30,7 +30,7 @@ The spike also prototypes the build mode chosen below, so that GO reflects the r
 - The output is capped at 40 failures and 4 KB, the same budget as the log tail.
 - Crashes and hangs during tests reuse the existing crash capture and time budget. The budget is 30 s, and a timeout is reported as a failure that names the running test.
 
-**Agent guidance.** `AgentPrompt` gets a short section on when to test: write tests for logic (models, parsing, calculations), skip them for pure layout, and run `test` before telling the user that logic works. `edit_file` and `write_file` already cover `Tests/`.
+**Agent guidance.** `AgentPrompt` gets a short section on when to test: write tests for logic (models, parsing, calculations), skip them for pure layout, and run `test` before telling the user that logic works. The file tools (`list_files`, `read_file`, `write_file`, `edit_file`, `delete_file`) are extended to accept exactly `Tests/<name>.swift` (they reject `/` today). Tests run in a separate install slot (`<appId>.appwright-tests`) so they never replace the user's app, and Testing ships as a separate SDK component, not part of the base SDK pin.
 
 **User-visible.** The chat feed shows the `test` call as a card with pass/fail counts, styled like the run card. No standalone test UI.
 
