@@ -305,16 +305,23 @@ public struct ProjectStore {
     }
 
     /// Copies the project's files into `destination` and returns the copies in `fileOrder` order.
-    public func snapshotSources(of id: UUID, to destination: URL) throws -> [URL] {
+    /// A tests build also copies `Tests/*.swift` into `destination/Tests/`, after the app's files.
+    public func snapshotSources(of id: UUID, to destination: URL, mode: BuildMode = .app) throws -> [URL] {
         let project = try load(id)
         let fm = FileManager.default
         try fm.createDirectory(at: destination, withIntermediateDirectories: true)
-        return try project.fileOrder.map { name in
+        func copy(_ name: String) throws -> URL {
             let target = destination.appendingPathComponent(name)
             try? fm.removeItem(at: target)
             try fm.copyItem(at: directory(id).appendingPathComponent(name), to: target)
             return target
         }
+        let app = try project.fileOrder.map(copy)
+        guard mode.isTests else { return app }
+        let testsDir = directory(id).appendingPathComponent(BuildMode.testsFolder)
+        guard fm.fileExists(atPath: testsDir.path) else { return app }
+        try fm.createDirectory(at: destination.appendingPathComponent(BuildMode.testsFolder), withIntermediateDirectories: true)
+        return try app + swiftFiles(in: testsDir).sorted().map { try copy("\(BuildMode.testsFolder)/\($0)") }
     }
 
     // MARK: Last build

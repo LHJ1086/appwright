@@ -29,7 +29,9 @@ SETS: dict[str, tuple[str, ...]] = {
         "Library/Frameworks/Testing.framework/Info.plist",
         "Library/Frameworks/Testing.framework/Modules/Testing.swiftmodule/arm64-apple-ios.*",
         "Library/Frameworks/Testing.framework/Modules/Testing.swiftcrossimport/**",
-        "Library/Frameworks/_Testing_Foundation.framework/**",
+        # Testing.swiftcrossimport names an overlay per framework (Foundation, UIKit, CoreGraphics, CoreImage,
+        # CoreTransferable); a test that imports UIKit fails with "no such module '_Testing_UIKit'" without it.
+        "Library/Frameworks/_Testing_*.framework/**",
         "usr/lib/lib_TestingInterop.dylib",
     ),
     # Only to price the fallback: XCTest re-exports XCTestCore and XCUIAutomation and weak-links
