@@ -259,4 +259,44 @@ import Foundation
         #expect(try installer.install(app: try builtApp("app"), bundleId: appID).dataUUID == app.dataUUID)
         #expect(try installer.install(app: try builtApp("other"), bundleId: "studio.blackpaw.guest.other").dataUUID != app.dataUUID)
     }
+
+    /// Drops one slot's ownership record, as if it had been installed before records existed (or its record was lost).
+    func forgetRecord(of bundleId: String) throws {
+        let url = GuestInstaller.ownershipURL(root: docs)
+        var owners = try #require(PropertyListSerialization.propertyList(from: Data(contentsOf: url), format: nil) as? [String: String])
+        owners[bundleId] = nil
+        try PropertyListSerialization.data(fromPropertyList: owners, format: .binary, options: 0).write(to: url)
+    }
+
+    @Test func anUnrecordedTestsSlotNamingTheAppsUUIDNeverCostsTheAppItsData() throws {
+        let installer = GuestInstaller(root: docs)
+        let appID = "studio.blackpaw.guest.hello"
+        let testsID = BuildMode.testsBundleID(for: appID)
+        let app = try installer.install(app: try builtApp("app"), bundleId: appID)
+        let saved = docs.appendingPathComponent("Data/Application/\(app.dataUUID)/state")
+        try Data("user data".utf8).write(to: saved)
+        let tests = try installer.install(app: try builtApp("tests"), bundleId: testsID)
+        try plantDataUUID(app.dataUUID, in: tests)
+        // Neither slot has a record: the app migrates from its own plist, and the tests slot's plist doesn't count.
+        try fm.removeItem(at: GuestInstaller.ownershipURL(root: docs))
+
+        let again = try installer.install(app: try builtApp("app"), bundleId: appID)
+        #expect(again.dataUUID == app.dataUUID)
+        #expect(try Data(contentsOf: docs.appendingPathComponent("Data/Application/\(again.dataUUID)/state")) == Data("user data".utf8))
+        #expect(try installer.install(app: try builtApp("tests"), bundleId: testsID).dataUUID != app.dataUUID)
+    }
+
+    @Test func anAppsRecordSurvivesAnythingATestsSlotPlistSays() throws {
+        let installer = GuestInstaller(root: docs)
+        let appID = "studio.blackpaw.guest.hello"
+        let testsID = BuildMode.testsBundleID(for: appID)
+        let app = try installer.install(app: try builtApp("app"), bundleId: appID)
+        let tests = try installer.install(app: try builtApp("tests"), bundleId: testsID)
+        try plantDataUUID(app.dataUUID, in: tests)
+
+        #expect(try installer.install(app: try builtApp("app"), bundleId: appID).dataUUID == app.dataUUID)
+        try forgetRecord(of: testsID)
+        #expect(try installer.install(app: try builtApp("app"), bundleId: appID).dataUUID == app.dataUUID)
+        #expect(try installer.installed(bundleId: appID).guest.dataUUID == app.dataUUID)
+    }
 }

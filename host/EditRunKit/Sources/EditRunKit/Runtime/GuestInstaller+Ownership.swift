@@ -6,13 +6,18 @@ import Foundation
 extension GuestInstaller {
     public static func ownershipURL(root: URL) -> URL { root.appendingPathComponent(".appwright-containers.plist") }
 
-    /// The container recorded for `bundleId`, or a new one recorded now. A slot never takes a UUID another slot owns.
-    /// An app installed before records existed adopts its plist's UUID once; the tests slot never adopts one.
+    /// The container recorded for `bundleId`, or a new one recorded now. A record is never replaced, except a tests
+    /// slot's that collides with another slot's record. An app installed before records existed adopts its plist's
+    /// UUID once, unless another slot owns it; the tests slot never adopts one.
     func claimContainer(bundleId: String, destination: URL) throws -> String {
         var owners = loadOwners()
+        let isTests = BuildMode.isTestsBundleID(bundleId)
+        if let owned = owners[bundleId] {
+            let recordedElsewhere = owners.contains { $0.key != bundleId && $0.value == owned }
+            if !isTests || !recordedElsewhere { return owned }
+        }
         let taken = containersOwned(excluding: bundleId, owners: owners)
-        if let owned = owners[bundleId], !taken.contains(owned) { return owned }
-        let legacy = BuildMode.isTestsBundleID(bundleId) ? nil : existingDataUUID(at: destination).flatMap(Self.normalised)
+        let legacy = isTests ? nil : existingDataUUID(at: destination).flatMap(Self.normalised)
         let uuid = legacy.flatMap { taken.contains($0) ? nil : $0 } ?? UUID().uuidString
         owners[bundleId] = uuid
         try saveOwners(owners)
@@ -31,10 +36,12 @@ extension GuestInstaller {
         try saveOwners(owners)
     }
 
-    /// UUIDs held by other slots: their record when they have one, otherwise what their own plist names.
+    /// UUIDs held by other slots: their record when they have one, otherwise (app slots only) what their own plist
+    /// names. A tests slot's plist is guest-writable and never reserves anything.
     private func containersOwned(excluding bundleId: String, owners: [String: String]) -> Set<String> {
         var taken = Set(owners.filter { $0.key != bundleId }.values)
-        for other in installedBundleIDs() where other != bundleId && owners[other] == nil {
+        for other in installedBundleIDs()
+        where other != bundleId && owners[other] == nil && !BuildMode.isTestsBundleID(other) {
             let info = Self.plist(at: applicationsURL.appendingPathComponent("\(other).app/LCAppInfo.plist"))
             taken.formUnion(Self.containerNames(in: info).compactMap(Self.normalised))
         }
