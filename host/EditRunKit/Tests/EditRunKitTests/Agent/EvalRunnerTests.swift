@@ -399,4 +399,19 @@ private final class SwitchingBuilder: AgentBuilding, @unchecked Sendable {
         #expect(eval.results.map(\.correct) == [nil, false])
         #expect(eval.results.map(\.wroteTests) == [false, false])
     }
+
+    /// A kill between writing the oracle and removing it would leave it behind; the next launch takes it out, but only
+    /// when the file is still exactly an oracle, so a user's own file of that name survives.
+    @Test func aLeftoverOracleIsSweptAtLaunchButAUsersOwnFileIsKept() throws {
+        let store = makeStore()
+        let left = try store.create(name: "Eval 11 Left")
+        let mine = try store.create(name: "Mine")
+        let oracle = try #require(EvalOracle.oracle(for: EvalPrompts.all[10]))
+        try store.write(path: oracle.path, contents: oracle.source, in: left.id)
+        try store.write(path: "Tests/KeptTests.swift", contents: "import Testing\n", in: left.id)
+        try store.write(path: oracle.path, contents: "import Testing\n@Test func mine() {}\n", in: mine.id)
+        #expect(EvalOracle.sweepLeftovers(in: store) == 1)
+        #expect(try store.testFiles(of: left.id) == ["Tests/KeptTests.swift"])
+        #expect(try store.testFiles(of: mine.id) == [oracle.path])
+    }
 }

@@ -59,6 +59,7 @@ struct AppRootView: View {
             // Scripted scenarios and the UI demo run their own stores and must never trigger a sweep.
             if env.scenario == nil {
                 StartupSweep.runOnce(store: env.store, installRoot: env.installRoot, documents: env.documents)
+                EvalOracle.sweepLeftovers(in: env.store)
                 // After the sweep, so a stale activity never outlives a launch; never while a request could be running.
                 await LiveActivityController.endOrphansOnce()
             }

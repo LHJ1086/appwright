@@ -16,6 +16,17 @@ public struct EvalOracle: Equatable, Sendable {
         sources[prompt].map { EvalOracle(path: path, source: $0) }
     }
 
+    /// Removes oracles a killed eval left behind (the runner deletes its own in a `defer`, which a kill skips), and
+    /// returns how many. A file at the oracle's path is removed only when it is still exactly an oracle's source.
+    @discardableResult
+    public static func sweepLeftovers(in store: ProjectStore) -> Int {
+        let oracles = Set(sources.values)
+        return store.list().projects.filter { project in
+            guard let text = try? store.read(path: path, in: project.id), oracles.contains(text) else { return false }
+            return (try? store.delete(path: path, in: project.id)) != nil
+        }.count
+    }
+
     static let splitBillPrompt = """
     A bill splitter: enter the bill, a tip percentage and the number of people, and show what each person pays. \
     Put the math in `func splitBill(totalCents: Int, tipPercent: Int, people: Int) -> [Int]`: it returns each \
