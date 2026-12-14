@@ -9,6 +9,6 @@ if [ ${#missing[@]} -gt 0 ]; then
   echo "error: runner image is missing: ${missing[*]} (label blackpaw-macos-tahoe-xcode-27-2 should provide them)" >&2
   exit 1
 fi
-ruby -e 'exit(RUBY_VERSION >= "3.0" ? 0 : 1)' || { echo "error: ruby $(ruby -e 'print RUBY_VERSION') is older than 3.0" >&2; exit 1; }
+ruby -e 'exit(Gem::Version.new(RUBY_VERSION) >= Gem::Version.new("3.2") ? 0 : 1)' || { echo "error: ruby $(ruby -e 'print RUBY_VERSION') is older than 3.2 (fastlane_checkout.rb uses Data.define)" >&2; exit 1; }
 xcodebuild -version > /dev/null 2>&1 || { echo "error: xcodebuild is present but Xcode is not usable (xcode-select?)" >&2; exit 1; }
 echo "preflight ok: $(python3 --version), ruby $(ruby -e 'print RUBY_VERSION'), $(xcodebuild -version | head -1)"

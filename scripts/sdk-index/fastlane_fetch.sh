@@ -29,6 +29,8 @@ if ! (umask 077; DEPLOY_KEY="$KEY_REF" op run -- sh -c 'printf "%s\n" "$DEPLOY_K
   exit 1
 fi
 chmod 600 "$KEY_FILE"
+# The token is needed only by the op run above: git, ssh, ruby and bundle (which runs gem code) must not see it.
+unset OP_SERVICE_ACCOUNT_TOKEN
 
 export GIT_SSH_COMMAND="ssh -i $KEY_FILE -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$HERE/github_known_hosts"
 BLACKPAW_FASTLANE_REPO="git@github.com:blackpaw-studio/blackpaw-fastlane.git" \

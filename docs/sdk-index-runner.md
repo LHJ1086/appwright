@@ -36,7 +36,8 @@ gh secret set OP_SERVICE_ACCOUNT_TOKEN --org blackpaw-studio --visibility select
 
 ## 2. Go live
 
-1. Push the workflow to the private repo:
+1. Confirm the repo isn't live yet: `gh variable list -R blackpaw-studio/appwright-sdk-index` must show no `SDK_INDEX_LIVE`, or one that isn't `true`. A scheduled run before the dry runs pass would open real PRs.
+2. Push the workflow to the private repo:
 
 ```sh
 git clone git@github.com:blackpaw-studio/appwright-sdk-index.git /tmp/appwright-sdk-index
@@ -46,7 +47,7 @@ git -C /tmp/appwright-sdk-index add .github && git -C /tmp/appwright-sdk-index c
 rm -rf /tmp/appwright-sdk-index
 ```
 
-2. Two manual dry runs. First force 27.2, which must report "reproduces":
+3. Two manual dry runs. First force 27.2, which must report "reproduces":
 
 ```sh
 gh workflow run sdk-index.yml -R blackpaw-studio/appwright-sdk-index -f version=27.2 -f dry_run=true
@@ -59,7 +60,7 @@ Then one with no version (expect "no new release" and no issue):
 gh workflow run sdk-index.yml -R blackpaw-studio/appwright-sdk-index -f dry_run=true
 ```
 
-3. Only after both pass, go live. Until `SDK_INDEX_LIVE` is `'true'`, scheduled runs are dry runs:
+4. Only after both dry runs pass, set `SDK_INDEX_LIVE` to go live. Until `SDK_INDEX_LIVE` is `'true'`, scheduled runs are dry runs:
 
 ```sh
 gh variable set SDK_INDEX_LIVE --body true --repo blackpaw-studio/appwright-sdk-index
@@ -81,5 +82,6 @@ The Apple cookie exists only in the environment of the build step. It is never i
 - Anyone with write access to the companion repo can run code in that VM with the dedicated vault's access. Today that is Evan and his agents.
 - `op`'s SHA-256 was computed from the official download (Apple-notarized, signed by AgileBits) when pinned, not from a published digest.
 - Every run is a cold start (accepted): the Xcode .xip scan and builds repeat in full, and the blackpaw-fastlane clone and gems are fetched each time.
+- Dismissed as not worth changing: lockfile CHECKSUMS in blackpaw-fastlane (gems run with the token later via `bundle exec` anyway; follow-up in that repo), the failure issue depending on gh and the checkout (GitHub emails failed scheduled runs, and dry runs show a missing gh), trusting a preinstalled `op` by version, whitespace in paths, and a failed marker write.
 - A failing week files one issue per failing run (accepted): there is no cross-run dedupe.
 - The frozen install needs the clone's `Gemfile.lock` to be committed, and the lockfile's bundler version to work with the image's ruby.
