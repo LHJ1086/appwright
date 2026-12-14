@@ -32,7 +32,8 @@ import Testing
     }
 
     private func library(transports: [String: any RangeTransport] = [:], toolchain: ToolchainGate = .unguarded,
-                         projectsUsing: @escaping (String) -> [String] = { _ in [] }) -> SDKLibrary {
+                         projectsUsing: @escaping (String) -> [String] = { _ in [] },
+                         awake: AwakeLog? = nil) -> SDKLibrary {
         let fakes = [first, second]
         let catalog = SDKCatalog.Catalog(pins: fakes.map(\.pin))
         let sdkRoot = sdkRoot, xip = xip
@@ -47,7 +48,7 @@ import Testing
                                     transport: transports[pin.sdkVersion] ?? FixtureTransport(data: xip), sdkRoot: sdkRoot, freeSpace: Space(),
                                     config: SDKDownloadConfig(concurrency: 2, retry: RetryPolicy(delays: [])), toolchain: toolchain)
             },
-            loadSizes: { _ in nil }, projectsUsing: projectsUsing)
+            loadSizes: { _ in nil }, projectsUsing: projectsUsing, setIdleTimerDisabled: { awake?.calls.append($0) })
     }
 
     private func model(_ library: SDKLibrary, _ version: String) -> SDKSetupModel {
@@ -103,6 +104,46 @@ import Testing
         #expect(!library.isSigningIn, "the session is shared, so the second download doesn't ask again")
         await model(library, "99.1").settle()
         #expect(isInstalled(library, "99.1"))
+    }
+
+    @Test func everyDownloadWaitingForTheSignInStartsOnceItFinishes() async throws {
+        let library = library()
+        library.download("99.0")
+        library.download("99.1")
+        #expect(library.isSigningIn)
+        #expect(library.signInVersion == "99.0", "the sheet opens for the first to ask")
+
+        library.signedIn(cookie)
+        await model(library, "99.0").settle()
+        await model(library, "99.1").settle()
+        #expect(isInstalled(library, "99.0") && isInstalled(library, "99.1"))
+        #expect(library.signInVersion == nil)
+    }
+
+    @Test func cancellingTheSignInDropsEveryWaitingDownload() {
+        let library = library()
+        library.download("99.0")
+        library.download("99.1")
+        library.cancelSignIn()
+        library.signedIn(cookie)
+        #expect(!isInstalled(library, "99.0") && !isInstalled(library, "99.1"))
+    }
+
+    @Test func theScreenStaysAwakeUntilTheLastDownloadFinishes() async throws {
+        let gate = GatedTransport(data: xip)
+        let awake = AwakeLog()
+        let library = library(transports: ["99.0": gate], awake: awake)
+        library.signedIn(cookie)
+
+        library.download("99.0")
+        await gate.waitForFirstCall()
+        library.download("99.1")
+        await model(library, "99.1").settle()
+        #expect(awake.calls == [true], "one download finishing must not let the screen sleep during the other")
+
+        await gate.open()
+        await model(library, "99.0").settle()
+        #expect(awake.calls == [true, false])
     }
 
     @Test func theDefaultIsTheNewestInstalledUntilChosenAndOnlyAnInstalledVersionCanBeChosen() async throws {

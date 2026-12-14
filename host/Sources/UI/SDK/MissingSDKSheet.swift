@@ -12,16 +12,25 @@ struct MissingSDKRequest: Identifiable, Equatable {
 /// once the SDK is installed, then Run goes on.
 struct MissingSDKSheet: View {
     let version: String
-    /// The version the project switches to for "Use <version> for this project".
+    /// Writes the version into the project and runs again: "Use <version> for this project", or after its download.
     let onUseDefault: (String) -> Void
-    /// The SDK is installed: Run again.
+    /// The project's own SDK is installed: Run again.
     let onInstalled: () -> Void
 
     @Environment(SDKLibrary.self) private var library
     @Environment(\.dismiss) private var dismiss
+    /// The default being downloaded for "Download … and use it for this project"; written into the project once it lands.
+    @State private var useAfterInstall: String?
+    /// The content's height, so the sheet opens just tall enough (it scrolls, and can go large, at big text sizes).
+    @State private var contentHeight: CGFloat = 300
+
+    /// Room for the grabber and the navigation bar above the content.
+    private static let chromeHeight: CGFloat = 72
 
     private var catalog: SDKCatalog.Catalog { SDKCatalog.Catalog(pins: library.entries.map(\.pin)) }
-    private var model: SDKSetupModel? { library.entry(version)?.model }
+    /// The version whose download this sheet shows: the default being fetched for the project, else the project's own.
+    private var shownVersion: String { useAfterInstall ?? version }
+    private var model: SDKSetupModel? { library.entry(shownVersion)?.model }
 
     private var prompt: MissingSDKPrompt? {
         MissingSDKPrompt.resolve(projectVersion: version, installed: library.installedVersions, catalog: catalog,
@@ -29,39 +38,41 @@ struct MissingSDKSheet: View {
     }
 
     var body: some View {
-        @Bindable var library = library
         NavigationStack {
             ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                Label {
-                    Text(prompt?.title ?? "This project uses the iOS \(version) SDK").font(.headline)
-                        .fixedSize(horizontal: false, vertical: true)
-                } icon: {
-                    Image(systemName: "shippingbox").foregroundStyle(.orange)
+                VStack(alignment: .leading, spacing: 16) {
+                    Label {
+                        Text(prompt?.title ?? "This project uses the iOS \(version) SDK").font(.headline)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } icon: {
+                        Image(systemName: "shippingbox").foregroundStyle(.orange)
+                    }
+                    if let message = prompt?.message {
+                        Text(message).font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    }
+                    progress
+                    actions
                 }
-                if let message = prompt?.message {
-                    Text(message).font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                }
-                progress
-                actions
-            }
-            .padding(20)
-            .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(20)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
             }
             .navigationTitle("iOS SDK")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Not now") { dismiss() } } }
-            .sheet(isPresented: $library.isSigningIn, onDismiss: library.cancelSignIn) {
-                if let url = library.signInVersion.flatMap(library.entry)?.model.sizes?.signInURL { AppleSignInSheet(url: url, onSignedIn: library.signedIn) }
-            }
+            .sdkPrompts()
             .onAppear { library.isPresentingSetup = false }
-            .onChange(of: library.isInstalled(version)) { _, isInstalled in
-                guard isInstalled else { return }
-                dismiss()
-                onInstalled()
+            .onChange(of: library.installedVersions) { _, installed in
+                if let d = useAfterInstall, installed.contains(d) {
+                    dismiss()
+                    onUseDefault(d)
+                } else if useAfterInstall == nil, installed.contains(version) {
+                    dismiss()
+                    onInstalled()
+                }
             }
         }
-        .presentationDetents([.medium, .large])
+        .presentationDetents([.height(contentHeight + Self.chromeHeight), .large])
     }
 
     @ViewBuilder private var progress: some View {
@@ -69,10 +80,10 @@ struct MissingSDKSheet: View {
         case let .downloading(completed, total, isPaused):
             VStack(alignment: .leading, spacing: 6) {
                 ProgressView(value: Double(completed), total: Double(max(total, 1)))
-                Text(isPaused ? "Paused" : "Downloading the iOS \(version) SDK…").font(.footnote).foregroundStyle(.secondary)
+                Text(isPaused ? "Paused" : "Downloading the iOS \(shownVersion) SDK…").font(.footnote).foregroundStyle(.secondary)
             }
         case .importing:
-            Label("Installing the iOS \(version) SDK…", systemImage: "arrow.down.circle").font(.footnote).foregroundStyle(.secondary)
+            Label("Installing the iOS \(shownVersion) SDK…", systemImage: "arrow.down.circle").font(.footnote).foregroundStyle(.secondary)
         case let .failed(problem):
             VStack(alignment: .leading, spacing: 4) {
                 Text(problem.title).font(.subheadline.weight(.semibold))
@@ -95,16 +106,26 @@ struct MissingSDKSheet: View {
             ForEach(prompt?.actions ?? [], id: \.self) { action in
                 switch action {
                 case let .download(v):
-                    Button { library.download(v) } label: { Text("Download the iOS \(v) SDK").multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity) }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(isBusy)
+                    actionButton("Download the iOS \(v) SDK", prominent: true) { useAfterInstall = nil; library.download(v) }
+                case let .downloadAndUse(d):
+                    actionButton("Download the iOS \(d) SDK and use it for this project", prominent: true) {
+                        useAfterInstall = d
+                        library.download(d)
+                    }
                 case let .useDefault(d):
-                    Button { dismiss(); onUseDefault(d) } label: { Text("Use \(d) for this project").multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity) }
-                        .buttonStyle(.bordered)
-                        .disabled(isBusy)
+                    actionButton("Use \(d) for this project", prominent: false) { dismiss(); onUseDefault(d) }
                 }
             }
         }
         .controlSize(.large)
+    }
+
+    private func actionButton(_ title: String, prominent: Bool, action: @escaping () -> Void) -> some View {
+        let label = Text(title).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity)
+        return Group {
+            if prominent { Button(action: action) { label }.buttonStyle(.borderedProminent) }
+            else { Button(action: action) { label }.buttonStyle(.bordered) }
+        }
+        .disabled(isBusy)
     }
 }

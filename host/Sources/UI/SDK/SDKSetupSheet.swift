@@ -51,7 +51,10 @@ extension SDKLibrary {
     var rowStatus: RowStatus {
         let installed = installedVersions
         switch installed.count {
-        case 0: return defaultEntry?.model.rowStatus ?? RowStatus(text: "Not installed", tone: .warning, symbol: "exclamationmark.triangle.fill")
+        // With nothing installed, building is off: that is a warning here, though a single uninstalled version isn't.
+        case 0:
+            if case .missing? = defaultEntry?.model.phase { return RowStatus(text: "Not installed", tone: .warning, symbol: "exclamationmark.triangle.fill") }
+            return defaultEntry?.model.rowStatus ?? RowStatus(text: "Not installed", tone: .warning, symbol: "exclamationmark.triangle.fill")
         case 1: return RowStatus(text: "iOS \(installed[0])")
         default: return RowStatus(text: "\(installed.count) installed")
         }
@@ -62,7 +65,8 @@ extension SDKSetupModel {
     /// The Settings row's status.
     var rowStatus: RowStatus {
         switch phase {
-        case .missing: RowStatus(text: "Not installed", tone: .warning, symbol: "exclamationmark.triangle.fill")
+        // A version that is simply not installed is available to download, not a problem.
+        case .missing: RowStatus(text: "Not installed", symbol: "arrow.down.circle")
         case .outdated: RowStatus(text: "Update needed", tone: .warning, symbol: "exclamationmark.triangle.fill")
         case let .downloading(completed, total, isPaused):
             isPaused ? RowStatus(text: "Paused") : RowStatus(text: total > 0 ? "\(completed * 100 / total)%" : "Downloading", isBusy: true)

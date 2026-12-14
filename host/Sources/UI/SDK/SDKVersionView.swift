@@ -29,12 +29,14 @@ struct SDKVersionView: View {
         Group {
             if let model {
                 Form { sections(model) }
-                    .confirmationDialog("Delete the iOS \(version) SDK?", isPresented: $isConfirmingDelete, titleVisibility: .visible) {
+                    // An alert, not a confirmation dialog: iOS shows a dialog as an anchored card without its Cancel button.
+                    .alert("Delete the iOS \(version) SDK?", isPresented: $isConfirmingDelete) {
                         Button("Delete", role: .destructive) { try? library.delete(version) }
+                        Button("Cancel", role: .cancel) {}
                     } message: {
                         Text(deleteMessage)
                     }
-                    .confirmationDialog("Cancel the download?", isPresented: $isConfirmingCancel, titleVisibility: .visible) {
+                    .alert("Cancel the download?", isPresented: $isConfirmingCancel) {
                         Button("Cancel download", role: .destructive, action: model.cancel)
                         Button("Keep downloading", role: .cancel) {}
                     } message: {

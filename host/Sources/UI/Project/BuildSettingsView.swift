@@ -52,6 +52,8 @@ struct BuildSettingsView: View {
             }
             .disabled(isLocked)
             .settingsAccessibilityLayout()
+            // Choosing an uninstalled SDK starts its download, which may need Apple's sign-in sheet.
+            .sdkPrompts()
             .navigationTitle("Build Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }

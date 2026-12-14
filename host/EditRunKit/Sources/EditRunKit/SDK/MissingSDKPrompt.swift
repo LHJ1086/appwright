@@ -6,6 +6,8 @@ public struct MissingSDKPrompt: Equatable, Sendable {
     public enum Action: Hashable, Sendable {
         case download(String)
         case useDefault(String)
+        /// The project's version can't be downloaded and nothing is installed: get the default, then use it.
+        case downloadAndUse(String)
     }
 
     public let title: String
@@ -20,7 +22,10 @@ public struct MissingSDKPrompt: Equatable, Sendable {
         let isCataloged = catalog.pin(sdkName: sdkName, version: projectVersion) != nil
         var actions: [Action] = []
         if isCataloged { actions.append(.download(projectVersion)) }
-        if defaultVersion != projectVersion { actions.append(.useDefault(defaultVersion)) }
+        if defaultVersion != projectVersion {
+            if installed.contains(defaultVersion) { actions.append(.useDefault(defaultVersion)) }
+            else if !isCataloged, catalog.pin(sdkName: sdkName, version: defaultVersion) != nil { actions.append(.downloadAndUse(defaultVersion)) }
+        }
         return MissingSDKPrompt(title: "This project uses the iOS \(projectVersion) SDK",
                                 message: isCataloged ? nil : "This version of Appwright can't download that SDK.",
                                 actions: actions)
@@ -30,7 +35,7 @@ public struct MissingSDKPrompt: Equatable, Sendable {
     public static func apply(_ action: Action, to settings: BuildSettings) -> BuildSettings {
         switch action {
         case .download: settings
-        case let .useDefault(version): settings.withSDKVersion(version)
+        case let .useDefault(version), let .downloadAndUse(version): settings.withSDKVersion(version)
         }
     }
 }

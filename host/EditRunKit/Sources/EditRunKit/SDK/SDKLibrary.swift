@@ -38,10 +38,13 @@ public final class SDKLibrary {
     private let projectsUsing: (String) -> [String]
     private let sdkName: String
     private var storedDefault: String?
-    /// The version whose download is waiting for the sign-in sheet.
-    private var pendingDownload: String?
-    /// The version the sign-in sheet is for.
-    public var signInVersion: String? { pendingDownload }
+    /// The versions whose downloads wait for the sign-in sheet, in the order they asked.
+    private var pendingDownloads: [String] = []
+    /// The version the sign-in sheet is for: the first to ask.
+    public var signInVersion: String? { pendingDownloads.first }
+    /// What the library last told the idle timer: on while any version downloads or imports.
+    private let setIdleTimerDisabled: (Bool) -> Void
+    private var isKeptAwake = false
     /// The toolchain lock is held (reported by `buildRunningChanged`).
     private var isToolchainHeld = false
 
@@ -60,16 +63,20 @@ public final class SDKLibrary {
         self.sdkName = sdkName
         self.session = session
         self.projectsUsing = projectsUsing
+        self.setIdleTimerDisabled = setIdleTimerDisabled
         storedDefault = defaults.stored
         // The models call back into the library for prompts, so the library must exist first.
         var requestsFor: (SDKCatalog.Pin) -> SDKSetupModel.Requests = { _ in .none }
+        var awakeChanged: () -> Void = {}
         entries = catalog.pins(sdkName: sdkName).map { pin in
             Entry(pin: pin, model: SDKSetupModel(
                 pin: pin, locator: locator, session: session, requests: SDKSetupModel.Requests(
                     signIn: { requestsFor(pin).signIn() }, chooseFile: { requestsFor(pin).chooseFile() }),
-                makeInstaller: { makeInstaller(pin, $0) }, loadSizes: { await loadSizes(pin) }, setIdleTimerDisabled: setIdleTimerDisabled,
+                makeInstaller: { makeInstaller(pin, $0) }, loadSizes: { await loadSizes(pin) },
+                setIdleTimerDisabled: { _ in awakeChanged() },
                 phase: phases[pin.sdkVersion]))
         }
+        awakeChanged = { [weak self] in self?.keepAwakeWhileBusy() }
         requestsFor = { [weak self] pin in
             SDKSetupModel.Requests(signIn: { self?.beginSignIn(for: pin.sdkVersion) }, chooseFile: { self?.isChoosingFile = true })
         }
@@ -118,15 +125,15 @@ public final class SDKLibrary {
     public func signedIn(_ cookie: AppleDownloadCookie) {
         session.set(cookie)
         isSigningIn = false
-        guard let version = pendingDownload else { return }
-        pendingDownload = nil
-        download(version)
+        let waiting = pendingDownloads
+        pendingDownloads = []
+        waiting.forEach(download)
     }
 
     /// The sign-in sheet was dismissed without signing in.
     public func cancelSignIn() {
         isSigningIn = false
-        pendingDownload = nil
+        pendingDownloads = []
     }
 
     public func delete(_ version: String) throws(SDKDeleteRefusal) {
@@ -179,8 +186,16 @@ public final class SDKLibrary {
         for entry in entries { entry.model.buildRunningChanged(running) }
     }
 
+    /// The screen stays on while any version works, so one finishing doesn't let it sleep during another.
+    private func keepAwakeWhileBusy() {
+        let isBusy = entries.contains { $0.model.isBusy }
+        guard isBusy != isKeptAwake else { return }
+        isKeptAwake = isBusy
+        setIdleTimerDisabled(isBusy)
+    }
+
     private func beginSignIn(for version: String) {
-        pendingDownload = version
+        if !pendingDownloads.contains(version) { pendingDownloads.append(version) }
         isSigningIn = true
     }
 }
