@@ -29,6 +29,9 @@ def index(version="27.3", files=3):
             "chunks": [{"i": 1}], "entries": [{"kind": "file"}] * files + [{"kind": "dir"}] * 2}
 
 
+OK = {"status": "ok", "sdkCompiler": "swiftlang-6.4.2.1.9", "appCompiler": "swiftlang-6.4.2.1.9", "reason": ""}
+
+
 class Fixture(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -47,9 +50,10 @@ class Fixture(unittest.TestCase):
         self.open_prs = []  # what `gh pr list --state open` returns
         self.fail_on = None  # substring of a command line whose run raises
 
-    def inputs(self, missing=(), changed=(), verify="VERIFY RESULT: pass\n", detect=None):
+    def inputs(self, missing=(), changed=(), verify="VERIFY RESULT: pass\n", detect=None, toolchain=OK):
         return O.Inputs(detect=detect or DETECT, sdk_path=self.sdk, testing_path=self.testing,
-                        report={"missing": list(missing), "changed": list(changed)}, verify_log=verify)
+                        report={"missing": list(missing), "changed": list(changed)}, verify_log=verify,
+                        toolchain=toolchain)
 
     def runner(self, argv, env):
         self.ran.append((list(argv), dict(env)))
@@ -67,6 +71,60 @@ class Fixture(unittest.TestCase):
         return O.run(self.inputs(**kw), dry_run=dry_run, runner=self.runner, query=self.query, repo_root=REPO,
                      read_main=self.main_files.get, main_catalog=CATALOG, scratch_root=self.dir / "scratch",
                      env=env if env is not None else {}, out=lambda _t: None, base=base)
+
+
+NEWER = {"status": "newer", "sdkCompiler": "swiftlang-6.5.0.2.4", "appCompiler": "swiftlang-6.4.2.1.9", "reason": ""}
+
+
+class ToolchainTests(Fixture):
+    def title_and_draft(self, **kw):
+        res = self.go(**kw)
+        pr = next(c for c in res.commands if c[:3] == ("gh", "pr", "create"))
+        return pr[pr.index("--title") + 1], "--draft" in pr, res.body
+
+    def test_newer_sdk_compiler_makes_a_titled_draft_even_when_verify_passed(self):
+        title, draft, body = self.title_and_draft(toolchain=NEWER)
+        self.assertTrue(title.endswith("(needs toolchain bump)"))
+        self.assertTrue(draft)
+        self.assertTrue(body.startswith("Built by swiftlang-6.5.0.2.4; the app's compiler is swiftlang-6.4.2.1.9. "
+                                        "Moving to this SDK needs an app release with a rebuilt toolchain."))
+        self.assertIn("runner's Xcode", body)  # why a passing verify doesn't clear it
+
+    def test_equal_or_older_changes_nothing(self):
+        title, draft, body = self.title_and_draft(toolchain={**NEWER, "status": "ok"})
+        self.assertNotIn("toolchain bump", title)
+        self.assertFalse(draft)
+        self.assertNotIn("swiftlang", body)
+
+    def test_unknown_fails_closed_to_a_draft_with_a_warning(self):
+        title, draft, body = self.title_and_draft(toolchain={"status": "unknown", "reason": "no interface"})
+        self.assertNotIn("toolchain bump", title)
+        self.assertTrue(draft)
+        self.assertIn("Could not compare", body)
+        self.assertIn("no interface", body)
+
+    def test_a_missing_report_is_treated_as_unknown(self):
+        _, draft, body = self.title_and_draft(toolchain=None)
+        self.assertTrue(draft)
+        self.assertIn("Could not compare", body)
+
+    def test_a_failed_verify_with_a_newer_compiler_keeps_the_toolchain_text_first(self):
+        _, draft, body = self.title_and_draft(toolchain=NEWER, verify="VERIFY RESULT: fail\n")
+        self.assertTrue(draft)
+        self.assertTrue(body.startswith("Built by swiftlang-6.5.0.2.4"))
+        self.assertIn("Verification failed", body)
+
+
+class LogSectionTests(Fixture):
+    def test_errors_lead_the_log_section_and_time_stats_are_dropped(self):
+        log = ("installing 1/9\n" * 100 + "/x/Swift.swiftinterface:5:1: error: module compiled with newer compiler\n"
+               "/x/Swift.swiftinterface:5:1: note: see here\n" + "later progress\n" * 30 +
+               "   2.3 real   1.9 user   0.3 sys\n   412090368  maximum resident set size\nVERIFY RESULT: fail\n")
+        body = O.render_body(self.inputs(verify=log), verified=False)
+        self.assertIn("error: module compiled with newer compiler", body)
+        self.assertIn("note: see here", body)
+        self.assertLess(body.index("error: module compiled"), body.index("later progress"))
+        self.assertNotIn("maximum resident", body)
 
 
 class BodyTests(Fixture):

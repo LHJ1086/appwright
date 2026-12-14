@@ -81,7 +81,12 @@ final never moves back to an RC. The RC and its final use different branches (`s
 **Verification before opening the PR:** assemble the SDK from the new index the same way the
 device does, then run the existing host e2e compile (`scripts/sdk-e2e.sh`) and the guest-tests
 sample against it. A failure still opens the PR, as a draft with the log, so a toolchain mismatch
-is visible.
+is visible. A failed compile puts the log's `error:` lines (with their notes, about 40 lines) ahead of the
+tail, in the verify output and the PR body; `time -l` stats are dropped. Verify compiles with the runner's Xcode, not
+the app's vendored frontend, so a separate toolchain pre-check (`toolchain_check.py`) compares the
+`// swift-compiler-version:` header of the installed SDK's swiftinterfaces with the compiler pinned in
+`BuildArgs.swift`. A newer SDK compiler makes the PR a draft titled "(needs toolchain bump)" with a leading
+explanation, even when verify passed; equal or older changes nothing; an undeterminable or missing result adds a warning line and also makes the PR a draft (fail closed).
 
 **PR:** opened on the public repo with a fine-grained PAT (contents + pull requests on
 `blackpaw-studio/appwright` only), held in 1Password. Branch `sdk-index/<ver>`, adds the JSON files and updates the pinned hashes in
