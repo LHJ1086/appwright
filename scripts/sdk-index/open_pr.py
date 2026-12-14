@@ -132,6 +132,16 @@ def release_label(detect: Mapping) -> str:
     return detect["xcodeVersion"] if n is None else f"{detect['xcodeVersion']} release candidate {n}"
 
 
+def superseded_prs(query: Callable[[Command], str], repo: str, detect: Mapping) -> list:
+    """Open PRs from this job's own branches (same repo, sdk-index/<version>[-rc<N>]) for the new release's
+    Xcode version, other than the new branch itself; a newer ref of the version supersedes them."""
+    listing = json.loads(query(["gh", "pr", "list", "--repo", repo, "--state", "open", "--limit", "100",
+                                "--json", "number,headRefName,url,isCrossRepository"]) or "[]")
+    own = re.compile(rf"sdk-index/{re.escape(detect['xcodeVersion'])}(-rc\d+)?")
+    return [pr for pr in listing if isinstance(pr, dict) and not pr.get("isCrossRepository")
+            and own.fullmatch(str(pr.get("headRefName"))) and pr["headRefName"] != f"sdk-index/{detect['ref']}"]
+
+
 def render_body(inputs: Inputs, verified: bool, has_testing_pin: bool = False) -> str:
     sdk, testing = (json.loads(p.read_bytes()) for p in (inputs.sdk_path, inputs.testing_path))
     sdk_name, testing_name = file_names(inputs.detect)
@@ -155,7 +165,7 @@ def render_body(inputs: Inputs, verified: bool, has_testing_pin: bool = False) -
     n = rc_number(d)
     rc_banner = "" if n is None else (
         f"**This is a release candidate (RC {n}), not a final Xcode release.** Merging pins the app to the RC's SDK "
-        "index. The final release of this version gets its own PR; merge that one after it to replace this index.\n\n")
+        "index. A newer RC or the final will replace this PR automatically.\n\n")
     return string.Template(TEMPLATE.read_text()).substitute(
         rc_banner=rc_banner, verification=verification, xcode_version=_plain(d["xcodeVersion"]), xcode_build=_plain(d["xcodeBuild"]),
         sdk_version=_plain(d["sdkVersion"]), url=_plain(d["url"]), xip_size=f"{sdk['xip']['size']:,}",
@@ -290,6 +300,13 @@ def run(inputs: Inputs, *, dry_run: bool, runner: Callable[[Command, Mapping], N
     plan = plan_commands(inputs, repo_root, scratch, repo, draft=not verified, body_file=body_file, base=base)
     commands = plan.all
     if dry_run:
+        try:
+            older = superseded_prs(query, repo, d)
+        except (OpenPRError, ValueError):
+            older = []
+            out("could not list open PRs to supersede")
+        for pr in older:
+            out(f"would close #{pr['number']} ({pr['headRefName']}) as superseded by {plan.branch}, and delete its branch")
         out("== PR body ==\n" + body + "== commands (not run; stale-state clearing may fail harmlessly) ==\n"
             + "\n".join(" ".join(c) for c in commands)
             + f"\n== before the push: {base}..{plan.branch} must be 1 commit touching only: "
@@ -315,7 +332,23 @@ def run(inputs: Inputs, *, dry_run: bool, runner: Callable[[Command, Mapping], N
             _tolerant(runner, argv, plain_env)
         body_file.unlink(missing_ok=True)
     out(f"opened {'draft ' if not verified else ''}PR for {plan.branch}")
+    close_superseded(runner, query, repo, d, plan.branch, with_token, out)
     return Result("opened", tuple(tuple(c) for c in commands), body)
+
+
+def close_superseded(runner, query, repo: str, detect: Mapping, branch: str, env: Mapping,
+                     out: Callable[[str], None]) -> None:
+    """Best effort: the new PR is already open, so a failure here is reported, never raised."""
+    try:
+        new = next((pr for pr in json.loads(query(["gh", "pr", "list", "--repo", repo, "--state", "open", "--head", branch,
+                                                   "--json", "number,url"]) or "[]")), None)
+        for pr in superseded_prs(query, repo, detect):
+            link = new["url"] if new else branch
+            runner(["gh", "pr", "close", str(pr["number"]), "--repo", repo, "--delete-branch", "--comment",
+                    f"Superseded by {link} (Xcode {detect['xcodeVersion']}, build {detect['xcodeBuild']})."], env)
+            out(f"closed #{pr['number']} ({pr['headRefName']}), superseded by {branch}")
+    except (OpenPRError, ValueError, KeyError) as e:
+        out(f"warning: could not close superseded PRs ({e})")
 
 
 def main(argv=None) -> int:

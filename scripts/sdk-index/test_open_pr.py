@@ -44,6 +44,7 @@ class Fixture(unittest.TestCase):
         self.commit_count = "1"
         self.changed_paths = [f"{O.INDEX_DIR}/iphoneos-27.3.json", f"{O.INDEX_DIR}/iphoneos-27.3-testing.json",
                               O.CATALOG_PATH]
+        self.open_prs = []  # what `gh pr list --state open` returns
         self.fail_on = None  # substring of a command line whose run raises
 
     def inputs(self, missing=(), changed=(), verify="VERIFY RESULT: pass\n", detect=None):
@@ -57,6 +58,9 @@ class Fixture(unittest.TestCase):
 
     def query(self, argv):
         self.queries.append(list(argv))
+        if argv[:3] == ["gh", "pr", "list"]:
+            head = argv[argv.index("--head") + 1] if "--head" in argv else None
+            return json.dumps([p for p in self.open_prs if head in (None, p["headRefName"])])
         return self.commit_count if "rev-list" in argv else "\n".join(self.changed_paths)
 
     def go(self, dry_run=True, env=None, base=O.BASE, **kw):
@@ -198,7 +202,7 @@ class PushGuardTests(Fixture):
             runner(argv, env)
 
         self.runner = run
-        self.query = lambda argv: (events.append("query"), query(argv))[1]
+        self.query = lambda argv: (events.append("query") if argv[:3] != ["gh", "pr", "list"] else None, query(argv))[1]
         self.go(dry_run=False, env=REAL)
         last_query = max(i for i, e in enumerate(events) if e == "query")
         self.assertLess(events.index("commit"), events.index("query"))
@@ -337,3 +341,57 @@ class ReproducesTests(Fixture):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def open_pr(number, branch, cross=False):
+    return {"number": number, "headRefName": branch, "isCrossRepository": cross,
+            "url": f"https://github.com/blackpaw-studio/appwright/pull/{number}"}
+
+
+class SupersedeTests(Fixture):
+    def closes(self, result_or_ran):
+        return [" ".join(a) for a, _ in self.ran if a[:3] == ["gh", "pr", "close"]]
+
+    def test_a_newer_ref_closes_the_open_pr_of_the_same_version_with_a_link_and_deletes_its_branch(self):
+        self.open_prs = [open_pr(7, "sdk-index/27.3-rc1"), open_pr(9, "sdk-index/27.3-rc2")]
+        new = {**DETECT, "ref": "27.3-rc2", "xcodeBuild": "27C48"}
+        self.go(dry_run=False, env={"GH_TOKEN": TOKEN}, detect=new)
+        closes = self.closes(self.ran)
+        self.assertEqual(len(closes), 1)
+        self.assertIn("close 7 --repo blackpaw-studio/appwright", closes[0])
+        self.assertIn("--delete-branch", closes[0])
+        self.assertIn("pull/9", closes[0])  # the comment links the new PR
+        close_env = next(e for a, e in self.ran if a[:3] == ["gh", "pr", "close"])
+        self.assertEqual(close_env.get("GH_TOKEN"), TOKEN)
+
+    def test_only_this_versions_own_branches_are_closed(self):
+        self.open_prs = [open_pr(1, "sdk-index/27.2"), open_pr(2, "sdk-index/27.30-rc1"), open_pr(3, "feature/sdk-index/27.3"),
+                         open_pr(4, "sdk-index/27.3-rc1", cross=True), open_pr(5, "sdk-index/27.3-beta1"),
+                         open_pr(9, "sdk-index/27.3")]
+        final = {**DETECT, "ref": "27.3", "xcodeBuild": "27C50"}
+        self.go(dry_run=False, env={"GH_TOKEN": TOKEN}, detect=final)
+        self.assertEqual(self.closes(self.ran), [])
+
+    def test_the_final_closes_an_open_rc_pr(self):
+        self.open_prs = [open_pr(7, "sdk-index/27.3-rc1"), open_pr(9, "sdk-index/27.3")]
+        final = {**DETECT, "ref": "27.3", "xcodeBuild": "27C50"}
+        self.go(dry_run=False, env={"GH_TOKEN": TOKEN}, detect=final)
+        self.assertEqual(len(self.closes(self.ran)), 1)
+
+    def test_a_dry_run_says_what_it_would_close_and_closes_nothing(self):
+        self.open_prs = [open_pr(7, "sdk-index/27.3-rc1"), open_pr(9, "sdk-index/27.3-rc2")]
+        lines = []
+        O.run(self.inputs(detect={**DETECT, "ref": "27.3-rc2"}), dry_run=True, runner=self.runner, query=self.query,
+              repo_root=REPO, read_main=self.main_files.get, main_catalog=CATALOG, scratch_root=self.dir / "s",
+              env={}, out=lines.append)
+        self.assertEqual(self.closes(self.ran), [])
+        self.assertTrue(any("would close" in l and "#7" in l for l in lines))
+
+    def test_a_failure_to_close_does_not_fail_the_run(self):
+        self.open_prs = [open_pr(7, "sdk-index/27.3-rc1"), open_pr(9, "sdk-index/27.3-rc2")]
+        self.fail_on = "pr close"
+        r = self.go(dry_run=False, env={"GH_TOKEN": TOKEN}, detect={**DETECT, "ref": "27.3-rc2"})
+        self.assertEqual(r.status, "opened")
+
+    def test_an_rc_banner_promises_replacement(self):
+        self.assertIn("newer RC or the final will replace this PR automatically", O.render_body(self.inputs(), verified=True))

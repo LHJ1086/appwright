@@ -68,7 +68,7 @@ candidates both count by default (scheduled runs always; a manual run can turn R
 betas never do. The pinned release is identified by the `xcodeBuild` in the pinned index file, so a pinned RC
 is superseded by the final of its version (same SDK, different build) and by a later RC of it, and a pinned
 final never moves back to an RC. The RC and its final use different branches (`sdk-index/27.3-rc1`,
-`sdk-index/27.3`) and so get separate PRs; RC PRs are titled and labelled "release candidate".
+`sdk-index/27.3`) and so get separate PRs; RC PRs are titled and labelled "release candidate". When a PR for a newer ref of the same Xcode version opens, the job closes the older open `sdk-index/<version>[-rc<N>]` PRs (its own branches only) with a comment linking the new one, and deletes their branches. A same-SDK point release (pin 27.2 build 27B52, Xcode 27.2.1 on SDK 27.2) counts as newer. The pinned RC is matched by build plus the index's xip URL, because an RC and its final can share a build.
 
 **Build:** stream the .xip over HTTP range requests (new `HTTPRangeReader` for
 `build_sdk_index.py`; nothing written to disk except the output JSON).
