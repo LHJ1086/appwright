@@ -7,6 +7,11 @@ public enum ModuleCachePath {
         caches.appendingPathComponent("ModuleCache-\(target)-\(safe(sdkVersion))", isDirectory: true)
     }
 
+    /// The cache for builds that don't belong to a project (the Lab, probes): the SDK the locator resolves now.
+    public static func url(caches: URL, target: String, sdks: SDKLocator, sdkName: String) -> URL {
+        url(caches: caches, target: target, sdkVersion: sdks.sdkVersion(for: sdkName) ?? "none")
+    }
+
     /// The unversioned `ModuleCache-<target>` folders earlier builds left behind (hundreds of MB each).
     public static func isLegacy(_ name: String, targets: [String]) -> Bool {
         targets.contains { name == "ModuleCache-\($0)" }

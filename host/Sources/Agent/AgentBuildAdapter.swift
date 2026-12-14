@@ -81,7 +81,7 @@ final class AgentBuildAdapter: AgentBuilding, AgentLaunchBuilding, AgentAppLaunc
         case .dependencyFailed: .dependencyFailed
         case .needsRestart: .needsRestart
         case .busy: .busy
-        case .setupFailed: .setupFailed
+        case .setupFailed, .sdkMissing: .setupFailed
         }
     }
 }
