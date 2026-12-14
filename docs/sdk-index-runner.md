@@ -7,15 +7,27 @@ Weekly job that detects a new Xcode release, builds the SDK and Testing indexes,
 - Label: `runs-on: blackpaw-macos-tahoe-xcode-27-2` (bare label, no `self-hosted`). Ghast clones a fresh Tart macOS VM per job, JIT-registers it, runs one job and deletes it.
 - Hosts: Evan's laptop (Primary) and Dionysus (Standby). Whichever has a free slot takes the job.
 - Nothing persists between jobs, and the VM can't reach the host. Internet egress works. There is no `heavy` queue, no `~/.cache`, no runner to maintain.
-- The job's steps: checkout of this repo, `scripts/sdk-index/preflight.sh` (fails with one clear message if python3, ruby 3+, bundler, git, gh or Xcode is missing; Homebrew is not installed), `scripts/sdk-index/install-op.sh`, `fastlane_checkout.rb ensure`, then `run_update.sh`.
+- The job's steps: checkout of this repo, `scripts/sdk-index/preflight.sh` (fails with one clear message if python3, ruby 3+, bundler, git, gh or Xcode is missing; Homebrew is not installed), `scripts/sdk-index/install-op.sh`, `scripts/sdk-index/fastlane_fetch.sh` (deploy-key clone of blackpaw-fastlane at the pinned SHA, then `bundle install`), then `run_update.sh`; an `always()` step removes the key file.
 - `op` is pinned in `install-op.sh` (version and SHA-256 of the official universal pkg, unpacked to `$RUNNER_TEMP/op-bin`, no sudo). To bump: see the header of that script.
+- blackpaw-fastlane is private. `fastlane_fetch.sh` reads a read-only deploy key from the vault (`op://appwright-sdk-index/blackpaw-fastlane deploy key/private key`) with `op run`, writes it to a mode-600 file in `$RUNNER_TEMP` (deleted right after the clone and again in the cleanup step), and clones over SSH with `IdentitiesOnly=yes` and the pinned github.com host key in `scripts/sdk-index/github_known_hosts` (from `api.github.com/meta`). `fastlane_checkout.rb` still verifies HEAD is the pinned SHA. If the item is missing the step fails with a message naming it.
+- Gems install frozen from the clone's `Gemfile.lock` into `$RUNNER_TEMP/gems` (`BUNDLE_PATH`, `BUNDLE_FROZEN`, no sudo); `with-apple-cookie`'s `bundle exec` inherits them.
 - Secrets: only the org secret `OP_SERVICE_ACCOUNT_TOKEN`, used through `op run` (never `op read`, `--reveal` or echo). The PR uses the PAT from the vault; the failure issue uses the job's `GITHUB_TOKEN` (`issues: write`).
 
 ## 1. Secrets (by hand, in the UI)
 
 1. 1Password: vault `appwright-sdk-index` with items `Apple`, `Twilio` (restricted key) and `GitHub Personal Access Token` (fine-grained, scoped to `blackpaw-studio/appwright`: contents and pull requests read/write).
 2. A service account scoped to that vault only; copy its token.
-3. Org secret scoped to the one repo:
+3. Deploy key for blackpaw-fastlane (read-only), then store it and destroy the local copy:
+
+```sh
+ssh-keygen -t ed25519 -N '' -C 'appwright-sdk-index deploy key' -f /tmp/bp-fastlane-deploy
+gh repo deploy-key add /tmp/bp-fastlane-deploy.pub --repo blackpaw-studio/blackpaw-fastlane --title 'appwright-sdk-index (read-only)'
+# 1Password: vault appwright-sdk-index, new SSH Key item "blackpaw-fastlane deploy key", import /tmp/bp-fastlane-deploy
+# (the CLI reference reads field "private key"; `deploy-key add` is read-only unless --allow-write is passed)
+shred -u /tmp/bp-fastlane-deploy /tmp/bp-fastlane-deploy.pub   # no shred on macOS: `rm -P`
+```
+
+4. Org secret scoped to the one repo:
 
 ```sh
 gh secret set OP_SERVICE_ACCOUNT_TOKEN --org blackpaw-studio --visibility selected --repos appwright-sdk-index
@@ -68,4 +80,6 @@ The Apple cookie exists only in the environment of the build step. It is never i
 - The Apple session cookie (and the `FASTLANE_SESSION` it comes from) lives in a VM on whichever host picks up the job: Evan's laptop or Dionysus. The VM is deleted afterwards and the host can't read it, but a host compromise exposes a running job.
 - Anyone with write access to the companion repo can run code in that VM with the dedicated vault's access. Today that is Evan and his agents.
 - `op`'s SHA-256 was computed from the official download (Apple-notarized, signed by AgileBits) when pinned, not from a published digest.
-- Every run is a cold start: the Xcode .xip scan and builds repeat in full, and the blackpaw-fastlane clone and gems are fetched each time.
+- Every run is a cold start (accepted): the Xcode .xip scan and builds repeat in full, and the blackpaw-fastlane clone and gems are fetched each time.
+- A failing week files one issue per failing run (accepted): there is no cross-run dedupe.
+- The frozen install needs the clone's `Gemfile.lock` to be committed, and the lockfile's bundler version to work with the image's ruby.
