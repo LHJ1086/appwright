@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Run a command with APPLE_DOWNLOAD_COOKIE set: a Cookie header value for download.developer.apple.com.
+#
+# usage: scripts/sdk-index/with-apple-cookie <command> [args…]
+#
+# Runs under `op run`, which resolves FASTLANE_SESSION from an op:// reference, so the session is
+# never in argv or on disk. apple_cookie.rb mints the cookie with one listDownloads POST and execs
+# the command with it in the environment. On a non-200 it runs blackpaw-fastlane's refresh_session
+# once and retries once, then fails. Needs `op` (OP_SERVICE_ACCOUNT_TOKEN), rbenv Ruby 3.x and a
+# blackpaw-fastlane checkout.
+#
+# Config (environment):
+#   APPLE_OP_VAULT  default "blackpaw studio"            the dedicated job vault goes here later
+#   APPLE_OP_ITEM   default rknixum7ahvibl7tuqx6kykgam   the Apple item holding the session
+#   APPLE_OP_FIELD  default FASTLANE_SESSION
+#   BLACKPAW_FASTLANE_PATH  default ~/.leo/agents/blackpaw-fastlane
+# refresh_session reads the same vault and item (BP_OP_VAULT, APPLE_ITEM); TWILIO_ITEM, FASTLANE_USER and
+# SMS_NUMBER are honoured as blackpaw-fastlane documents.
+set -euo pipefail
+HERE="$(cd "$(dirname "$0")" && pwd)"
+[ $# -gt 0 ] || { echo "usage: with-apple-cookie <command> [args…]" >&2; exit 2; }
+
+if [ -z "${WITH_APPLE_COOKIE_INNER:-}" ]; then
+  VAULT="${APPLE_OP_VAULT:-blackpaw studio}"
+  ITEM="${APPLE_OP_ITEM:-rknixum7ahvibl7tuqx6kykgam}"
+  FIELD="${APPLE_OP_FIELD:-FASTLANE_SESSION}"
+  export WITH_APPLE_COOKIE_INNER=1 WITH_APPLE_COOKIE_SELF="$HERE/with-apple-cookie"
+  export BP_OP_VAULT="$VAULT" APPLE_ITEM="$ITEM"
+  FASTLANE_SESSION="op://$VAULT/$ITEM/$FIELD" exec op run -- "$HERE/with-apple-cookie" "$@"
+fi
+
+export PATH="$HOME/.rbenv/shims:$PATH" FASTLANE_SKIP_UPDATE_CHECK=1
+FL="${BLACKPAW_FASTLANE_PATH:-$HOME/.leo/agents/blackpaw-fastlane}"
+BUNDLE_GEMFILE="$FL/Gemfile" exec bundle exec ruby "$HERE/apple_cookie.rb" "$@"
