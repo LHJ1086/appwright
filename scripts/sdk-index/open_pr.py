@@ -5,8 +5,11 @@ usage: open_pr.py --detect <json> --sdk-index <json> --testing-index <json> --re
                   [--dry-run] [--repo OWNER/NAME] [--scratch-root DIR] [--base REF]
 
 Makes a scratch worktree at origin/main on branch sdk-index/<ref>, copies in the index files, moves the SDK
-pin with pins.py, commits, pushes and runs `gh pr create` (a draft when verification failed, with the log tail
-in a collapsed block). With nothing different from main it opens nothing and says "reproduces". --dry-run
+pin with pins.py, commits, checks that the branch is exactly one commit that touches only the expected paths,
+pushes and runs `gh pr create` (a draft when verification failed, with the log tail in a collapsed block).
+A leftover local branch, worktree or remote branch (without a PR) from an earlier failed run is replaced, and
+the scratch worktree and local branch are removed afterwards, success or not. --base other than origin/main
+is for --dry-run only. With nothing different from main it opens nothing and says "reproduces". --dry-run
 prints the body and every command without running any of them (no token needed).
 
 GH_TOKEN (a fine-grained PAT) is read from the environment, set by `op run` from an op:// reference; it is
@@ -91,9 +94,20 @@ def _index_row(name: str, index: Mapping) -> str:
             f"{t['installedBytes']:,} B |")
 
 
+HOME_DIR_RE = re.compile(r"/(?:Users|home)/[^/\s]+")
+
+
+def redact_home(text: str) -> str:
+    """The runner's home directory and any /Users/<name> or /home/<name> become ~."""
+    home = str(Path.home())
+    if len(home) > 1:
+        text = text.replace(home, "~")
+    return HOME_DIR_RE.sub("~", text)
+
+
 def _log_tail(log_text: str) -> str:
     tail = "\n".join(log_text.splitlines()[-LOG_TAIL_LINES:])
-    return _plain_log(tail[-MAX_LOG_TAIL_CHARS:])
+    return _plain_log(redact_home(tail[-MAX_LOG_TAIL_CHARS:]))
 
 
 def _plain_log(text: str) -> str:
@@ -143,30 +157,69 @@ def _differs_from_main(inputs: Inputs, read_main: Callable[[str], Optional[bytes
     return pins.read_pins_text(main_catalog)["iphoneos"] != want
 
 
+@dataclass(frozen=True)
+class Plan:
+    stale: tuple  # clears what an earlier failed run left behind; each step may fail harmlessly
+    prepare: tuple  # worktree, files, pin, commit
+    publish: tuple  # push, PR
+    cleanup: tuple  # always runs; each step may fail harmlessly
+    expected_paths: frozenset
+    branch: str
+
+    @property
+    def all(self) -> tuple:
+        return self.stale + self.prepare + self.publish + self.cleanup
+
+
 def plan_commands(inputs: Inputs, repo_root: Path, scratch: Path, repo: str, draft: bool, body_file: Path,
-                  base: str = BASE) -> list[Command]:
+                  base: str = BASE) -> Plan:
     d = inputs.detect
-    ref, branch = d["ref"], f"sdk-index/{d['ref']}"
+    branch = f"sdk-index/{d['ref']}"
     sdk_name, testing_name = file_names(d)
     sha = hashlib.sha256(inputs.sdk_path.read_bytes()).hexdigest()
     index_dir, catalog = scratch / INDEX_DIR, scratch / CATALOG_PATH
     title = f"chore: SDK index for Xcode {d['xcodeVersion']} ({d['xcodeBuild']})"
+    git = ["git", "-C", str(repo_root)]
     pr = ["gh", "pr", "create", "--repo", repo, "--base", "main", "--head", branch, "--title", title,
           "--body-file", str(body_file)]
-    return [
-        ["git", "-C", str(repo_root), "fetch", "origin", "main"],
-        ["git", "-C", str(repo_root), "worktree", "add", "-b", branch, str(scratch), base],
-        ["cp", str(inputs.sdk_path), str(index_dir / sdk_name)],
-        ["cp", str(inputs.testing_path), str(index_dir / testing_name)],
-        ["python3", "-I", str(index_dir / "pins.py"), "update", "iphoneos", "--sdk-version", d["sdkVersion"],
-         "--sha256", sha, "--resource-name", sdk_name.removesuffix(".json"), "--file", str(catalog)],
-        ["git", "-C", str(scratch), "add", "--", f"{INDEX_DIR}/{sdk_name}", f"{INDEX_DIR}/{testing_name}", CATALOG_PATH],
-        ["git", "-C", str(scratch), "commit", "-m", title],
-        ["git", "-C", str(scratch), "-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential",
-         "push", f"https://github.com/{repo}.git", branch],
-        pr + (["--draft"] if draft else []),
-        ["git", "-C", str(repo_root), "worktree", "remove", "--force", str(scratch)],
-    ]
+    paths = (f"{INDEX_DIR}/{sdk_name}", f"{INDEX_DIR}/{testing_name}", CATALOG_PATH)
+    remove_worktree = [*git, "worktree", "remove", "--force", str(scratch)]
+    return Plan(
+        stale=(remove_worktree, ["rm", "-rf", str(scratch)], [*git, "worktree", "prune"],
+               [*git, "branch", "-D", branch]),
+        prepare=(
+            [*git, "fetch", "origin", "main"],
+            [*git, "worktree", "add", "-b", branch, str(scratch), base],
+            ["cp", str(inputs.sdk_path), str(index_dir / sdk_name)],
+            ["cp", str(inputs.testing_path), str(index_dir / testing_name)],
+            ["python3", "-I", str(index_dir / "pins.py"), "update", "iphoneos", "--sdk-version", d["sdkVersion"],
+             "--sha256", sha, "--resource-name", sdk_name.removesuffix(".json"), "--file", str(catalog)],
+            ["git", "-C", str(scratch), "add", "--", *paths],
+            ["git", "-C", str(scratch), "commit", "-m", title],
+        ),
+        publish=(
+            # A remote branch with no PR is what an earlier run died with: replace it (the guard above has
+            # just proven this branch is the one verified commit).
+            ["git", "-C", str(scratch), "-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential",
+             "push", "--force", f"https://github.com/{repo}.git", branch],
+            pr + (["--draft"] if draft else []),
+        ),
+        cleanup=(remove_worktree, [*git, "branch", "-D", branch]),
+        expected_paths=frozenset(paths), branch=branch)
+
+
+def check_before_push(query: Callable[[Command], str], repo_root: Path, plan: Plan, base: str) -> None:
+    """The pushed branch must be exactly one commit on `base` that touches only the expected paths."""
+    git = ["git", "-C", str(repo_root)]
+    count = query([*git, "rev-list", "--count", f"{base}..{plan.branch}"]).strip()
+    if count != "1":
+        raise OpenPRError(f"{plan.branch} must be exactly 1 commit on {base}, found {count or 'an unreadable count'}")
+    changed = {p for p in query([*git, "diff", "--name-only", f"{base}..{plan.branch}"]).splitlines() if p}
+    if not changed:
+        raise OpenPRError(f"{plan.branch} has no changes against {base}")
+    extra = sorted(changed - plan.expected_paths)
+    if extra:
+        raise OpenPRError(f"{plan.branch} touches unexpected paths: {', '.join(extra[:5])}")
 
 
 NEEDS_TOKEN = ("push", "pr")
@@ -185,10 +238,26 @@ def real_runner(token: str) -> Callable[[Command, Mapping], None]:
     return run
 
 
-def run(inputs: Inputs, *, dry_run: bool, runner: Callable[[Command, Mapping], None], repo_root: Path,
-        read_main: Callable[[str], Optional[bytes]], main_catalog: str, scratch_root: Path, env: Mapping,
+def real_query(argv: Command) -> str:
+    out = subprocess.run(argv, capture_output=True, text=True, check=False)
+    if out.returncode != 0:
+        raise OpenPRError(f"{argv[0]} {' '.join(argv[3:5])} failed: {out.stderr.strip()[-300:]}")
+    return out.stdout
+
+
+def _tolerant(runner: Callable[[Command, Mapping], None], argv: Command, env: Mapping) -> None:
+    try:
+        runner(argv, env)
+    except OpenPRError:
+        pass  # nothing stale to clear, or already gone
+
+
+def run(inputs: Inputs, *, dry_run: bool, runner: Callable[[Command, Mapping], None],
+        query: Callable[[Command], str], repo_root: Path, read_main: Callable[[str], Optional[bytes]], main_catalog: str, scratch_root: Path, env: Mapping,
         out: Callable[[str], None], repo: str = DEFAULT_REPO, base: str = BASE) -> Result:
     d = inputs.detect
+    if not dry_run and base != BASE:
+        raise OpenPRError(f"--base {base} is for --dry-run only: a real run is based on {BASE}")
     sdk_version = json.loads(inputs.sdk_path.read_bytes())["sdkVersion"]
     if sdk_version != d["sdkVersion"]:
         raise OpenPRError(f"detect sdkVersion {d['sdkVersion']} does not match the index's {sdk_version}")
@@ -200,9 +269,13 @@ def run(inputs: Inputs, *, dry_run: bool, runner: Callable[[Command, Mapping], N
     body = render_body(inputs, verified, has_testing_pin)
     scratch = scratch_root / f"sdk-index-{d['ref']}"
     body_file = scratch_root / f"sdk-index-{d['ref']}.body.md"
-    commands = plan_commands(inputs, repo_root, scratch, repo, draft=not verified, body_file=body_file, base=base)
+    plan = plan_commands(inputs, repo_root, scratch, repo, draft=not verified, body_file=body_file, base=base)
+    commands = plan.all
     if dry_run:
-        out("== PR body ==\n" + body + "== commands (not run) ==\n" + "\n".join(" ".join(c) for c in commands))
+        out("== PR body ==\n" + body + "== commands (not run; stale-state clearing may fail harmlessly) ==\n"
+            + "\n".join(" ".join(c) for c in commands)
+            + f"\n== before the push: {base}..{plan.branch} must be 1 commit touching only: "
+            + ", ".join(sorted(plan.expected_paths)))
         return Result("dry-run", tuple(tuple(c) for c in commands), body)
     token = env.get("GH_TOKEN", "")
     if not token:
@@ -210,10 +283,20 @@ def run(inputs: Inputs, *, dry_run: bool, runner: Callable[[Command, Mapping], N
     scratch_root.mkdir(parents=True, exist_ok=True)
     body_file.write_text(body)
     plain_env = {k: v for k, v in env.items() if k != "GH_TOKEN"}
-    for argv in commands:
-        needs = "push" in argv or ("gh" == argv[0])
-        runner(argv, {**plain_env, "GH_TOKEN": token} if needs else plain_env)
-    out(f"opened {'draft ' if not verified else ''}PR for sdk-index/{d['ref']}")
+    with_token = {**plain_env, "GH_TOKEN": token}
+    try:
+        for argv in plan.stale:
+            _tolerant(runner, argv, plain_env)
+        for argv in plan.prepare:
+            runner(argv, plain_env)
+        check_before_push(query, repo_root, plan, base)
+        for argv in plan.publish:
+            runner(argv, with_token)
+    finally:
+        for argv in plan.cleanup:
+            _tolerant(runner, argv, plain_env)
+        body_file.unlink(missing_ok=True)
+    out(f"opened {'draft ' if not verified else ''}PR for {plan.branch}")
     return Result("opened", tuple(tuple(c) for c in commands), body)
 
 
@@ -239,7 +322,7 @@ def main(argv=None) -> int:
         catalog = subprocess.run(["git", "-C", str(repo_root), "show", f"{args.base}:{CATALOG_PATH}"],
                                  capture_output=True, text=True, check=True).stdout
         token = os.environ.get("GH_TOKEN", "")
-        run(inputs, dry_run=args.dry_run, runner=real_runner(token), repo_root=repo_root,
+        run(inputs, dry_run=args.dry_run, runner=real_runner(token), query=real_query, repo_root=repo_root,
             read_main=lambda rel: _read_main_at(repo_root, args.base, rel), main_catalog=catalog,
             scratch_root=args.scratch_root, env=os.environ, out=print, repo=args.repo, base=args.base)
     except (OpenPRError, pins.PinError, subprocess.CalledProcessError, OSError, ValueError, KeyError) as e:
