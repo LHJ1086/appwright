@@ -51,7 +51,13 @@ struct CopyingFileImporter: ViewModifier {
 
 /// A picker whose `viewDidDisappear` reports that dismissal has finished.
 private final class CopyingDocumentPicker: UIDocumentPickerViewController {
+    var onDidAppear: (() -> Void)?
     var onDidDisappear: (() -> Void)?
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        onDidAppear?()
+    }
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
@@ -81,25 +87,40 @@ private struct CopyingFilePicker: UIViewControllerRepresentable {
         /// The wait for a transition in the way: the Files menu item or a sheet may still be closing.
         static let retryInterval: Duration = .milliseconds(30)
         static let maxRetries = 100
+        /// How long a picker that is gone and has reported nothing is waited for before its button is freed. A copy
+        /// that finishes later is still delivered.
+        static let defaultGracePeriod: Duration = .seconds(3)
+        /// How long a presented picker may take to appear before it counts as refused. UIKit can defer a
+        /// presentation behind a transition, so this is generous.
+        static let defaultPresentationTimeout: Duration = .seconds(5)
         private static let log = Logger(subsystem: "studio.blackpaw.appwright", category: "file-picker")
 
         var parent: CopyingFilePicker
         weak var host: UIViewController?
+        private let gracePeriod: Duration
+        private let presentationTimeout: Duration
         private var picker: CopyingDocumentPicker?
-        /// What the picker reported: the copies, or empty for a cancel. nil until it reports. For `asCopy` the system
-        /// may dismiss the picker before it finishes copying and calls back, so delivery waits for both.
-        private var outcome: [URL]?
-        private var isDismissed = false
+        private var delivery = PickDelivery()
         private var retry: Task<Void, Never>?
+        private var grace: Task<Void, Never>?
+        private var hasAppeared = false
+        /// False once the binding was released: a pick that arrives late is delivered without touching it.
+        private var isBindingOpen = false
 
-        init(parent: CopyingFilePicker) { self.parent = parent }
+        init(parent: CopyingFilePicker, gracePeriod: Duration = Coordinator.defaultGracePeriod,
+             presentationTimeout: Duration = Coordinator.defaultPresentationTimeout) {
+            self.parent = parent
+            self.gracePeriod = gracePeriod
+            self.presentationTimeout = presentationTimeout
+        }
 
         func sync() {
             if parent.isPresented {
-                guard picker == nil, retry == nil else { return }
+                // A picker that was released by the grace period may still be copying; a new one replaces it.
+                guard retry == nil, picker == nil || !isBindingOpen else { return }
                 retry = Task { [weak self] in await self?.presentWhenReady() }
             } else if let picker, picker.presentingViewController != nil {
-                if outcome == nil { outcome = [] }
+                apply(delivery.cancelled())
                 picker.dismiss(animated: true)
             } else {
                 retry?.cancel()
@@ -117,25 +138,43 @@ private struct CopyingFilePicker: UIViewControllerRepresentable {
                 try? await Task.sleep(for: Self.retryInterval)
             }
             retry = nil
-            Self.log.error("no view controller to present the file picker on")
-            parent.isPresented = false
-            parent.onCompletion(.failure(CopyingFileImporterError.noPresenter))
+            fail("no view controller to present the file picker on")
         }
 
         private func show(on top: UIViewController) {
             let picker = CopyingDocumentPicker(forOpeningContentTypes: parent.allowedContentTypes, asCopy: true)
             picker.allowsMultipleSelection = parent.allowsMultipleSelection
             picker.delegate = self
+            picker.onDidAppear = { [weak self, weak picker] in
+                guard let self, let picker, picker === self.picker else { return }
+                self.hasAppeared = true
+            }
             picker.onDidDisappear = { [weak self, weak picker] in
                 guard let self, let picker, picker === self.picker else { return }
-                self.isDismissed = true
-                self.finishIfReady()
+                self.apply(self.delivery.dismissed())
             }
+            grace?.cancel()
             self.picker = picker
-            outcome = nil
-            isDismissed = false
+            delivery = PickDelivery()
+            isBindingOpen = true
+            hasAppeared = false
             top.present(picker, animated: true)
             picker.presentationController?.delegate = self
+            // UIKit drops a present(_:) it can't honour without saying so; the button would stay dead.
+            Task { @MainActor [weak self, weak picker, presentationTimeout] in
+                try? await Task.sleep(for: presentationTimeout)
+                guard let self, let picker, picker === self.picker, !self.hasAppeared, self.isBindingOpen else { return }
+                self.fail("the file picker never appeared")
+            }
+        }
+
+        private func fail(_ reason: String) {
+            Self.log.error("\(reason, privacy: .public)")
+            grace?.cancel()
+            picker = nil
+            isBindingOpen = false
+            parent.isPresented = false
+            parent.onCompletion(.failure(CopyingFileImporterError.noPresenter))
         }
 
         /// The topmost view controller that is settled enough to present from, or nil to try again shortly.
@@ -147,29 +186,46 @@ private struct CopyingFilePicker: UIViewControllerRepresentable {
         }
 
         func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
-            outcome = urls
-            finishIfReady()
+            guard controller === picker else { return }
+            apply(delivery.picked(urls))
         }
 
         func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
-            outcome = []
-            finishIfReady()
+            guard controller === picker else { return }
+            apply(delivery.cancelled())
         }
 
         /// A swipe-down dismissal reports nothing else.
         func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
-            if outcome == nil { outcome = [] }
-            finishIfReady()
+            guard presentationController.presentedViewController === picker else { return }
+            apply(delivery.cancelled())
         }
 
-        /// Picked, cancelled or swiped away, and gone from the screen: close the binding, then report what was chosen.
-        private func finishIfReady() {
-            guard isDismissed, let urls = outcome, picker != nil else { return }
-            picker = nil
-            outcome = nil
+        private func closeBinding() {
+            guard isBindingOpen else { return }
+            isBindingOpen = false
             parent.isPresented = false
-            guard !urls.isEmpty else { return }
-            parent.onCompletion(.success(urls))
+        }
+
+        private func apply(_ action: PickDelivery.Action?) {
+            switch action {
+            case .startGrace:
+                grace = Task { [weak self, gracePeriod] in
+                    try? await Task.sleep(for: gracePeriod)
+                    guard !Task.isCancelled, let self else { return }
+                    guard case .finish? = self.delivery.graceElapsed() else { return }
+                    // Nothing reported: free the button but keep the picker, in case its copy finishes late.
+                    self.closeBinding()
+                }
+            case .finish(let urls):
+                grace?.cancel()
+                closeBinding()
+                picker = nil
+                guard !urls.isEmpty else { return }
+                parent.onCompletion(.success(urls))
+            case nil:
+                break
+            }
         }
     }
 }
