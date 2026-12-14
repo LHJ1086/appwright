@@ -11,6 +11,7 @@
 #         $COOKIE_ENV (default APPLE_DOWNLOAD_COOKIE), so run it under scripts/sdk-index/with-apple-cookie
 #   OUT   env: install dir (default: a fresh temp dir, deleted afterwards unless KEEP=1)
 #   PROFILE env: device (default: the iPhone's 2 runs at once, 8 MB requests) or mac (4 runs, one request each)
+#   TOOLCHAIN_REPORT env: with SLICE=-, write toolchain_check.py's JSON (SDK compiler vs the app's) to this path
 #   CONCURRENCY, WINDOW_MB env: override the profile's settings
 # Builds, compiles and sample runs get a scrubbed environment (no OP_SERVICE_ACCOUNT_TOKEN, GH_TOKEN, NOTIFY_GH_TOKEN
 # or cookie); only a remote install keeps the cookie.
@@ -95,9 +96,15 @@ if [ "$SLICE" = - ]; then
     if "${NO_SECRETS[@]}" SDKDIR="$INSTALLED" SDK_VER="$SDK_VERSION" "$REPO/scripts/dryrun.sh" ios "$sample" "$OUT/compile-$sample" cold > "$OUT/compile-$sample.log" 2>&1; then
       echo "compile $sample: ok"
     else
-      echo "compile $sample: FAIL"; tail -20 "$OUT/compile-$sample.log"; DIFF=1
+      # The compiler's error lines (and their notes) first, then a tail without the `time -l` stats; the full log stays in $OUT.
+      echo "compile $sample: FAIL"; python3 -I "$REPO/scripts/sdk-index/diagnostics.py" "$OUT/compile-$sample.log"; DIFF=1
     fi
   done
+  # Which compiler wrote the SDK's swiftinterfaces vs the app's pinned one (the compiles above use Xcode's frontend).
+  if [ -n "${TOOLCHAIN_REPORT:-}" ]; then
+    python3 -I "$REPO/scripts/sdk-index/toolchain_check.py" --sdk-dir "$INSTALLED" \
+      --build-args "$REPO/host/EditRunKit/Sources/EditRunKit/BuildArgs.swift" --out "$TOOLCHAIN_REPORT" || echo "toolchain check failed"
+  fi
   GUEST_TESTS="$REPO/scripts/sim-guest-tests.sh"
   if [ -x "$GUEST_TESTS" ]; then
     "${NO_SECRETS[@]}" SDKDIR="$INSTALLED" "$GUEST_TESTS" && echo "guest-tests sample: ok" || { echo "guest-tests sample: FAIL"; DIFF=1; }
