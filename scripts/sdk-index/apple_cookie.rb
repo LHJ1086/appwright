@@ -11,10 +11,15 @@
 # `Cookie:` header value. It lives only in that environment: never argv, never printed, never on
 # disk, and no error message here contains a cookie value (names and HTTP status only).
 #
-# A non-200 means the session expired: run `refresh_session` once (it writes the new session back
-# to 1Password) and re-run the wrapper once so `op run` resolves the new session. A second non-200
-# fails; there is no retry loop.
+# The session counts as expired on a non-200, and also on a 200 whose JSON body carries a non-zero
+# resultCode (Apple answers an expired session with HTTP 200, no Set-Cookie and resultCode 1100,
+# "Your session has expired. Please log in."). A body that is not JSON leaves a 200 as success and
+# the cookie check decides. Only resultCode and a short resultString are ever read from the body.
+# Expired: run `refresh_session` once (it writes the new session back to 1Password) and re-run the
+# wrapper once so `op run` resolves the new session. A second expired result fails; there is no
+# retry loop.
 require 'http/cookie'
+require 'json'
 require 'net/http'
 require 'open3'
 require 'uri'
@@ -77,15 +82,49 @@ module AppleCookie
     have.sort_by { |c| DOWNLOAD_COOKIE_NAMES.index(c.name) }.map { |c| "#{c.name}=#{c.value}" }.join('; ')
   end
 
-  # POST listDownloads; on a 200 the response's cookies join the jar. Returns the HTTP status string.
+  RESULT_STRING_MAX = 80
+
+  # What listDownloads said: HTTP status plus the body's resultCode/resultString (nil if absent).
+  Outcome = Data.define(:status, :result_code, :result_string) do
+    def expired? = status != '200' || (!result_code.nil? && result_code != 0)
+
+    # Names and statuses only, safe to log.
+    def describe = ["HTTP #{status}", (result_code.nil? ? nil : "resultCode #{result_code}"),
+                    (result_string && "(#{result_string})")].compact.join(' ')
+  end
+
+  # POST listDownloads; unless the session is expired the response's cookies join the jar.
   def self.mint(jar, poster: method(:post_list_downloads))
     uri = URI(LIST_DOWNLOADS)
     res = poster.call(uri, HTTP::Cookie.cookie_value(jar.cookies(uri)))
-    res.set_cookies.each { |c| jar.parse(c, uri) } if res.code == '200'
-    res.code
+    out = Outcome.new(status: res.code, result_code: res.result_code, result_string: res.result_string)
+    res.set_cookies.each { |c| jar.parse(c, uri) } unless out.expired?
+    out
   end
 
-  Response = Struct.new(:code, :set_cookies)
+  Response = Struct.new(:code, :set_cookies, :result_code, :result_string)
+
+  # [resultCode, resultString] from a listDownloads body; [nil, nil] unless it is a JSON object with an
+  # integer (or integer-string) resultCode. The string is trimmed and stripped of control characters.
+  def self.parse_result(body)
+    data = JSON.parse(body.to_s)
+    return [nil, nil] unless data.is_a?(Hash)
+
+    code = normalize_result_code(data['resultCode'])
+    return [nil, nil] if code.nil?
+
+    str = data['resultString']
+    [code, str.is_a?(String) ? str.gsub(/[[:cntrl:]]/, ' ').strip[0, RESULT_STRING_MAX] : nil]
+  rescue JSON::ParserError
+    [nil, nil]
+  end
+
+  # An Integer, or a string of digits (Apple has sent either) as one; anything else is nil.
+  def self.normalize_result_code(raw)
+    return raw if raw.is_a?(Integer)
+
+    raw.is_a?(String) && raw.match?(/\A-?\d+\z/) ? Integer(raw, 10) : nil
+  end
 
   def self.post_list_downloads(uri, cookie_header)
     req = Net::HTTP::Post.new(uri)
@@ -94,7 +133,7 @@ module AppleCookie
     res = Net::HTTP.start(uri.host, uri.port, use_ssl: true, open_timeout: REQUEST_TIMEOUT, read_timeout: REQUEST_TIMEOUT) do |http|
       http.request(req)
     end
-    Response.new(res.code, res.get_fields('set-cookie') || [])
+    Response.new(res.code, res.get_fields('set-cookie') || [], *parse_result(res.body))
   rescue SystemCallError, SocketError, Timeout::Error, OpenSSL::SSL::SSLError => e
     raise MintFailed, "listDownloads request failed (#{e.class})"
   end
@@ -110,11 +149,11 @@ module AppleCookie
     raise UsageError, 'usage: with-apple-cookie <command> [args…]' if argv.empty?
 
     jar = load_jar(parse_session(env[SESSION_ENV]))
-    status = mint(jar, poster: poster)
-    if status != '200'
-      raise MintFailed, "listDownloads returned HTTP #{status} again after refresh_session" if env[REFRESHED_ENV]
+    outcome = mint(jar, poster: poster)
+    if outcome.expired?
+      raise MintFailed, "listDownloads returned #{outcome.describe} again after refresh_session" if env[REFRESHED_ENV]
 
-      log.call("listDownloads returned HTTP #{status}: refreshing the Apple session once")
+      log.call("listDownloads returned #{outcome.describe}: refreshing the Apple session once")
       refresher.call
       # Re-run the wrapper so `op run` resolves the session refresh_session just wrote.
       return execer.call({ REFRESHED_ENV => '1', INNER_ENV => nil, SESSION_ENV => nil },

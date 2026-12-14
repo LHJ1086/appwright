@@ -22,7 +22,7 @@ def session_string(cookies) = cookies.to_yaml.gsub("\n", '\\n')
 SESSION_COOKIES = [cookie('myacinfo', 'apple.com'), cookie('DES1234', 'idmsa.apple.com'),
                    cookie('dqsid', 'appstoreconnect.apple.com')].freeze
 
-Response = Struct.new(:code, :set_cookies)
+Response = Struct.new(:code, :set_cookies, :result_code, :result_string)
 
 class ConfigTest < Minitest::Test
   def test_defaults_to_the_dedicated_vaults_apple_item
@@ -98,7 +98,7 @@ class MintTest < Minitest::Test
       Response.new('200', ["ADCDownloadAuth=#{SECRET}-a; Domain=apple.com; Path=/", "DSESSIONID=#{SECRET}-d; Path=/"])
     end
     j = jar
-    assert_equal '200', AppleCookie.mint(j, poster: poster)
+    assert_equal '200', AppleCookie.mint(j, poster: poster).status
     assert_equal AppleCookie::LIST_DOWNLOADS, seen[0]
     assert_includes seen[1], "myacinfo=#{SECRET}-myacinfo"
     names = AppleCookie.download_cookie_header(j, URI('https://download.developer.apple.com/x.xip')).split('; ').map { |p| p.split('=')[0] }
@@ -108,14 +108,46 @@ class MintTest < Minitest::Test
   def test_a_non_200_returns_the_status_and_ignores_its_cookies
     j = jar
     poster = ->(_u, _c) { Response.new('403', ["ADCDownloadAuth=#{SECRET}; Domain=apple.com; Path=/"]) }
-    assert_equal '403', AppleCookie.mint(j, poster: poster)
+    assert_equal '403', AppleCookie.mint(j, poster: poster).status
     assert_raises(AppleCookie::MissingCookies) { AppleCookie.download_cookie_header(j, URI('https://download.developer.apple.com/x')) }
+  end
+end
+
+class ExpiredBodyTest < Minitest::Test
+  def jar = AppleCookie.load_jar(AppleCookie.parse_session(session_string(SESSION_COOKIES)))
+
+  def test_a_200_with_a_non_zero_result_code_is_expired_and_ignores_its_cookies
+    j = jar
+    poster = ->(_u, _c) { Response.new('200', ["ADCDownloadAuth=#{SECRET}; Domain=apple.com; Path=/"], 1100, 'Your session has expired.') }
+    out = AppleCookie.mint(j, poster: poster)
+    assert out.expired?
+    assert_equal 1100, out.result_code
+    assert_raises(AppleCookie::MissingCookies) { AppleCookie.download_cookie_header(j, URI('https://download.developer.apple.com/x')) }
+  end
+
+  def test_a_200_with_result_code_zero_or_no_body_is_not_expired
+    refute AppleCookie.mint(jar, poster: ->(_u, _c) { Response.new('200', [], 0, nil) }).expired?
+    refute AppleCookie.mint(jar, poster: ->(_u, _c) { Response.new('200', []) }).expired?
+  end
+
+  def test_parse_result_reads_json_defensively
+    assert_equal [1100, 'Your session has expired.'], AppleCookie.parse_result('{"resultCode":1100,"resultString":"Your session has expired."}')
+    assert_equal [0, nil], AppleCookie.parse_result('{"resultCode":0}')
+    assert_equal [nil, nil], AppleCookie.parse_result('<html>not json</html>')
+    assert_equal [nil, nil], AppleCookie.parse_result('[1,2]')
+    assert_equal [nil, nil], AppleCookie.parse_result('{"resultCode":"x"}')
+    assert_equal [nil, nil], AppleCookie.parse_result('{"resultCode":"11.5"}')
+    assert_equal [1100, nil], AppleCookie.parse_result('{"resultCode":"1100"}')
+    assert_equal [0, nil], AppleCookie.parse_result('{"resultCode":"0"}')
+    assert_equal [nil, nil], AppleCookie.parse_result(nil)
+    assert_operator AppleCookie.parse_result(%({"resultCode":1,"resultString":"#{'a' * 500}"}))[1].length, :<=, 80
   end
 end
 
 class RunTest < Minitest::Test
   OK = Response.new('200', ["ADCDownloadAuth=#{SECRET}-a; Domain=apple.com; Path=/", "DSESSIONID=#{SECRET}-d; Path=/"])
   DENIED = Response.new('403', [])
+  EXPIRED = Response.new('200', ["ADCDownloadAuth=#{SECRET}-a; Domain=apple.com; Path=/"], 1100, 'Your session has expired. Please log in.')
 
   def setup
     @execs = []
@@ -160,6 +192,44 @@ class RunTest < Minitest::Test
     assert_includes e.message, '403'
     assert_equal 0, @refreshes
     assert_empty @execs
+  end
+
+  def test_a_200_with_an_expired_result_code_refreshes_once_and_re_executes
+    logs = []
+    queue = [EXPIRED]
+    AppleCookie.run(env: @env, argv: %w[x], poster: ->(_u, _c) { queue.shift }, refresher: @refresher, execer: @execer,
+                    log: ->(m) { logs << m })
+    assert_equal 1, @refreshes
+    assert_equal '1', @execs.fetch(0)[0]['WITH_APPLE_COOKIE_REFRESHED']
+    assert_nil @execs[0][0]['APPLE_DOWNLOAD_COOKIE']
+    assert_match(/HTTP 200.*resultCode 1100/, logs.fetch(0))
+    refute_includes logs.join, SECRET
+  end
+
+  def test_a_second_expired_result_after_the_refresh_fails_mentioning_result_code
+    env = @env.merge('WITH_APPLE_COOKIE_REFRESHED' => '1')
+    e = assert_raises(AppleCookie::MintFailed) { run_flow([EXPIRED], env: env) }
+    assert_includes e.message, 'resultCode 1100'
+    refute_includes e.message, SECRET
+    assert_equal 0, @refreshes
+    assert_empty @execs
+  end
+
+  def test_a_200_with_result_code_zero_and_no_cookie_is_missing_cookies
+    assert_raises(AppleCookie::MissingCookies) { run_flow([Response.new('200', [], 0, nil)]) }
+    assert_empty @execs
+  end
+
+  def test_a_string_result_code_1100_is_expired_and_refreshes
+    code, str = AppleCookie.parse_result('{"resultCode":"1100","resultString":"Your session has expired."}')
+    run_flow([Response.new('200', [], code, str)])
+    assert_equal 1, @refreshes
+  end
+
+  def test_a_string_result_code_0_is_not_expired
+    code, = AppleCookie.parse_result('{"resultCode":"0"}')
+    assert_raises(AppleCookie::MissingCookies) { run_flow([Response.new('200', [], code, nil)]) }
+    assert_equal 0, @refreshes
   end
 
   def test_a_failed_refresh_fails_and_execs_nothing
