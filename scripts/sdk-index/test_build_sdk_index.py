@@ -160,6 +160,46 @@ class FromIndexTests(unittest.TestCase):
         row = next(e for e in index["entries"] if e["path"] == rel)
         self.assertEqual((row["sha256"], row["size"]), (sha(new), len(new)))
 
+    def additions(self, entries=None, plan=None):
+        xip = self.xip if entries is None else S.build_xip(entries, chunk_bytes=900)
+        scan = B.scan_xip(X.BytesReader(xip.data))
+        return B.plan_additions(scan, plan if plan is not None else B.plan_from_index(self.prev)[0])
+
+    def test_a_new_file_beside_indexed_files_is_added_and_a_nested_new_dir_is_not(self):
+        r = f"./{S.ROOT}"
+        extra = [(f"{r}/usr/lib/swift/New.h", S.REG, S.blob("new", 100)),  # parent holds an indexed file
+                 (f"{r}/usr/lib/swiftnew/deep/x.h", S.REG, S.blob("x", 50)),  # no indexed parent
+                 (f"{r}/System/Library/Frameworks/Big.framework/Headers/Added.h", S.REG, S.blob("a", 60)),
+                 (f"{r}/usr/lib/newlink", S.LNK, b"swift")]
+        entries = self.entries[:-1] + extra + self.entries[-1:]
+        added = {rel: (k, t) for rel, k, t in self.additions(entries)}
+        self.assertEqual(added["usr/lib/swift/New.h"], ("file", None))
+        self.assertEqual(added["System/Library/Frameworks/Big.framework/Headers/Added.h"], ("file", None))
+        self.assertEqual(added["usr/lib/newlink"], ("symlink", "swift"))
+        self.assertNotIn("usr/lib/swiftnew/deep/x.h", added)
+        self.assertNotIn("usr/lib/swift/Foo.swiftmodule", added)  # already indexed
+        self.assertNotIn("System/Library/Frameworks/Unused.framework/Unused", added)
+
+    def test_additions_are_sorted_and_stable(self):
+        a = self.additions()
+        self.assertEqual([x[0] for x in a], sorted(x[0] for x in a))
+        self.assertEqual(a, self.additions())
+
+    def test_a_previous_index_with_no_files_gains_nothing(self):
+        self.assertEqual(self.additions(plan=[("usr", "dir", None)]), [])
+
+    def test_the_report_counts_added_files_and_their_installed_bytes(self):
+        scan = B.scan_xip(X.BytesReader(self.xip.data))
+        plan, expected = B.plan_from_index(self.prev)
+        extra = B.plan_additions(scan, plan)
+        self.assertTrue(extra)
+        index, report = B.build_component(scan, X.BytesReader(self.xip.data), URL, plan + extra, expected)
+        report = B.with_additions(report, index, extra)
+        self.assertEqual(list(report.added), [r for r, _, _ in extra])
+        want = sum(e["size"] for e in index["entries"] if e["kind"] == "file" and e["path"] in set(report.added))
+        self.assertEqual(report.added_bytes, want)
+        self.assertGreater(want, 0)
+
     def test_cli_writes_the_index_and_a_paths_only_report(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
@@ -169,9 +209,11 @@ class FromIndexTests(unittest.TestCase):
                     "--out", str(tmp / "out.json"), "--report", str(tmp / "report.json")]
             with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()) as out:
                 self.assertEqual(B.main(argv), 0)
-            self.assertEqual((tmp / "out.json").read_bytes(), self.prev_bytes)
-            self.assertEqual(json.loads((tmp / "report.json").read_text()), {"missing": [], "changed": []})
-            self.assertEqual(out.getvalue().strip(), sha(self.prev_bytes))
+            # the sample archive holds one unindexed file beside indexed ones: it is picked up
+            self.assertNotEqual((tmp / "out.json").read_bytes(), self.prev_bytes)
+            self.assertEqual(json.loads((tmp / "report.json").read_text()),
+                             {"missing": [], "changed": [], "added": ["usr/lib/unneeded.dylib"], "addedBytes": 1500})
+            self.assertEqual(out.getvalue().strip(), sha((tmp / "out.json").read_bytes()))
 
     def test_cli_needs_exactly_one_of_slice_dir_and_from_index(self):
         base = ["--xip", "x", "--url", URL, "--out", "o"]

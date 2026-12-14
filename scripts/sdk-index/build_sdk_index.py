@@ -13,7 +13,9 @@ sha256 is printed and is what the app pins. See docs/sdk-index-format.md.
 
 --from-index takes the entry set from a previous index instead (the next Xcode release has no
 slice yet). There is no reference copy then, so a file the new archive lacks is left out and a
-file whose hash differs is kept; both are listed (paths only) in --report.
+file whose hash differs is kept; both are listed (paths only) in --report. The SDK entry set also gains additions: files and symlinks
+the new archive has under the SDK root that the previous index lacks, when their parent directory already
+holds an indexed file (a file in a brand-new directory is not added). They are listed in --report as "added".
 
 --component testing builds the second index, for Swift Testing: the files under
 iPhoneOS.platform/Developer that components.TESTING_GLOBS select. Its sdkPrefix is that
@@ -34,7 +36,7 @@ import re
 import sys
 import unicodedata
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Callable, Iterator, Optional
 
@@ -253,6 +255,8 @@ class Report:
     """Paths only, never content. Index mode fills these instead of raising."""
     missing: tuple[str, ...] = ()  # planned files the archive no longer has
     changed: tuple[str, ...] = ()  # files whose sha256 differs from the reference
+    added: tuple[str, ...] = ()  # new files/symlinks the entry set gained (SDK, --from-index only)
+    added_bytes: int = 0  # installed bytes of the added files
 
 
 @dataclass(frozen=True)
@@ -282,7 +286,33 @@ def plan_from_index(prev: dict) -> tuple[Plan, Expected]:
         plan.append((e["path"], e["kind"], e.get("target")))
         if e["kind"] == "file":
             digests[e["path"]] = e["sha256"]
-    return plan, Expected(digests.__getitem__, False)
+    return plan, Expected(digests.get, False)
+
+
+def plan_additions(scan: "Scan", plan: Plan) -> Plan:
+    """Files and symlinks under the SDK root that the previous index lacks, whose parent directory already
+    holds an indexed file or symlink. A file in a brand-new directory is not added. Sorted by path."""
+    have = {rel for rel, _, _ in plan}
+    parents = {posixpath.dirname(rel) for rel, kind, _ in plan if kind in ("file", "symlink")}
+    start, added = len(scan.prefix) + 1, []
+    for name, e in scan.entries.items():
+        if not name.startswith(scan.prefix + "/") or e.kind not in (X.S_IFREG, X.S_IFLNK):
+            continue
+        rel = name[start:]
+        if rel in have or posixpath.dirname(rel) not in parents:
+            continue
+        try:
+            check_rel_path(rel)
+        except IndexError_:
+            continue  # a path the app could not install anyway
+        added.append((rel, "file", None) if e.kind == X.S_IFREG else (rel, "symlink", e.link))
+    return sorted(added)
+
+
+def with_additions(report: Report, index: dict, added: Plan) -> Report:
+    names = {rel for rel, _, _ in added}
+    size = sum(e["size"] for e in index["entries"] if e["kind"] == "file" and e["path"] in names)
+    return replace(report, added=tuple(sorted(names)), added_bytes=size)
 
 
 def scan_xip(reader: X.RangeReader, workers: int = 1, log: Callable[[str], None] = lambda _m: None) -> Scan:
@@ -417,7 +447,12 @@ def main(argv=None) -> int:
                 plan, expected = walk_slice(slice_dir, DEFAULT_EXCLUDE), Expected.from_slice(slice_dir)
             else:
                 plan, expected = plan_from_index(json.loads(Path(args.from_index).read_text()))
-            index, report = build_component(scan, reader, args.url, plan, expected, log=log)
+            if args.from_index:
+                extra = plan_additions(scan, plan)
+                index, report = build_component(scan, reader, args.url, plan + extra, expected, log=log)
+                report = with_additions(report, index, extra)
+            else:
+                index, report = build_component(scan, reader, args.url, plan, expected, log=log)
     except (IndexError_, X.FormatError, H.AuthError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
@@ -426,12 +461,13 @@ def main(argv=None) -> int:
     data = canonical_bytes(index)
     Path(args.out).write_bytes(data)
     if args.report:
-        Path(args.report).write_text(json.dumps({"missing": list(report.missing), "changed": list(report.changed)},
+        Path(args.report).write_text(json.dumps({"missing": list(report.missing), "changed": list(report.changed),
+                                                 "added": list(report.added), "addedBytes": report.added_bytes},
                                                 indent=1) + "\n")
     t = index["totals"]
     log(f"  entries={len(index['entries'])} files={t['files']} chunks={len(index['chunks'])} "
         f"download={t['downloadBytes']} installed={t['installedBytes']} bytes={len(data)} "
-        f"missing={len(report.missing)} changed={len(report.changed)}")
+        f"missing={len(report.missing)} changed={len(report.changed)} added={len(report.added)}")
     print(hashlib.sha256(data).hexdigest())
     return 0
 
