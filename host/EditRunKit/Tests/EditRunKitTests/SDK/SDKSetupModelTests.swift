@@ -11,6 +11,8 @@ import Testing
     private let xip: Data
     private let pin: SDKCatalog.Pin
     private let cookie = AppleDownloadCookie(name: "ADCDownloadAuth", value: "test-cookie")!
+    private let session = InMemoryAppleSession()
+    private let prompts = PromptLog()
     private var sdkRoot: URL { dir.url.appendingPathComponent("SDK") }
 
     init() throws {
@@ -24,8 +26,10 @@ import Testing
         let locator = SDKLocator(sdkRoot: sdkRoot, bundleResources: dir.url.appendingPathComponent("App.app"),
                                  catalog: SDKCatalog.Catalog(pins: [pin]))
         let sdkRoot = sdkRoot
+        let prompts = prompts
         return SDKSetupModel(
-            locator: locator, buildPlatform: .device,
+            pin: pin, locator: locator, session: session,
+            requests: SDKSetupModel.Requests(signIn: { prompts.signIns += 1 }, chooseFile: { prompts.fileChoices += 1 }),
             makeInstaller: { session in
                 SDKInstaller(loader: loader, session: session, transport: transport, sdkRoot: sdkRoot, freeSpace: Space(),
                              config: SDKDownloadConfig(concurrency: 2, retry: RetryPolicy(delays: [])), toolchain: toolchain)
@@ -33,18 +37,24 @@ import Testing
             loadSizes: { nil }, setIdleTimerDisabled: { awake?.calls.append($0) })
     }
 
+    /// What the sign-in sheet does: Apple's session is kept and the download starts.
+    private func signedIn(_ model: SDKSetupModel) {
+        session.set(cookie)
+        model.startDownload()
+    }
+
     private var isInstalled: (SDKSetupModel) -> Bool { { if case .installed(version: "99.0", _) = $0.phase { true } else { false } } }
 
     @Test func signingInDownloadsAndInstallsTheSDK() async throws {
         let model = try model(FixtureTransport(data: xip))
         #expect(model.phase == .missing)
-        #expect(!model.isBuildAvailable)
+        #expect(!model.isInstalled)
 
-        model.signedIn(cookie)
+        signedIn(model)
         await model.settle()
 
         #expect(isInstalled(model))
-        #expect(model.isBuildAvailable)
+        #expect(model.isInstalled)
     }
 
     @Test func downloadingWithoutASessionAsksToSignIn() async throws {
@@ -54,7 +64,7 @@ import Testing
         model.startDownload()
         await model.settle()
 
-        #expect(model.isSigningIn)
+        #expect(prompts.signIns == 1)
         #expect(model.phase == .missing)
         #expect(await transport.calls == 0)
     }
@@ -62,7 +72,7 @@ import Testing
     @Test func pausingKeepsProgressAndResumingFinishesTheInstall() async throws {
         let transport = GatedTransport(data: xip)
         let model = try model(transport)
-        model.signedIn(cookie)
+        signedIn(model)
         await transport.waitForFirstCall()
 
         model.pause()
@@ -78,7 +88,7 @@ import Testing
     @Test func resumingStraightAfterPausingFinishesTheInstall() async throws {
         let transport = GatedTransport(data: xip)
         let model = try model(transport)
-        model.signedIn(cookie)
+        signedIn(model)
         await transport.waitForFirstCall()
 
         model.pause()
@@ -93,28 +103,28 @@ import Testing
     @Test func anExpiredSessionAsksToSignInAgainAndForgetsTheSession() async throws {
         let transport = FixtureTransport(data: xip, status: 403)
         let model = try model(transport)
-        model.signedIn(cookie)
+        signedIn(model)
         await model.settle()
         #expect(model.phase == .failed(.download(.sessionExpired)))
         #expect(SDKProblem.download(.sessionExpired).action == .signIn)
 
         model.perform(.retry)
         await model.settle()
-        #expect(model.isSigningIn, "a retry without a session goes back to sign-in")
+        #expect(prompts.signIns == 1, "a retry without a session goes back to sign-in")
     }
 
     @Test func aFailedDownloadRetriesFromWhereItStopped() async throws {
         let model = try model(FixtureTransport(data: xip, failure: .notConnectedToInternet))
-        model.signedIn(cookie)
+        signedIn(model)
         await model.settle()
         #expect(model.phase == .failed(.download(.offline)))
-        #expect(!model.isBuildAvailable)
+        #expect(!model.isInstalled)
     }
 
     @Test func cancellingDeletesWhatWasFetched() async throws {
         let transport = GatedTransport(data: xip)
         let model = try model(transport)
-        model.signedIn(cookie)
+        signedIn(model)
         await transport.waitForFirstCall()
 
         model.cancel()
@@ -139,7 +149,7 @@ import Testing
     @Test func theScreenStaysAwakeUntilTheInstallFinishes() async throws {
         let awake = AwakeLog()
         let model = try model(FixtureTransport(data: xip), awake: awake)
-        model.signedIn(cookie)
+        signedIn(model)
         await model.settle()
         #expect(awake.calls == [true, false])
     }
@@ -147,7 +157,7 @@ import Testing
     @Test func aFailedDownloadLetsTheScreenSleep() async throws {
         let awake = AwakeLog()
         let model = try model(FixtureTransport(data: xip, failure: .notConnectedToInternet), awake: awake)
-        model.signedIn(cookie)
+        signedIn(model)
         await model.settle()
         #expect(awake.calls == [true, false])
     }
@@ -156,7 +166,7 @@ import Testing
         let awake = AwakeLog()
         let transport = GatedTransport(data: xip)
         let model = try model(transport, awake: awake)
-        model.signedIn(cookie)
+        signedIn(model)
         await transport.waitForFirstCall()
         model.pause()
         await model.settle()
@@ -173,7 +183,7 @@ import Testing
         let building = Flag(false)
         let model = try model(FixtureTransport(data: xip), toolchain: ToolchainGate(
             isBusy: { building.value }, runExclusive: { body in if building.value { return false }; body(); return true }))
-        model.signedIn(cookie)
+        signedIn(model)
         await model.settle()
 
         building.value = true
@@ -186,23 +196,29 @@ import Testing
 
     @Test func deletingTheSDKTurnsBuildingOff() async throws {
         let model = try model(FixtureTransport(data: xip))
-        model.signedIn(cookie)
+        signedIn(model)
         await model.settle()
-        #expect(model.isBuildAvailable)
+        #expect(model.isInstalled)
 
         model.delete()
         await model.settle()
 
         #expect(model.phase == .missing)
-        #expect(!model.isBuildAvailable)
+        #expect(!model.isInstalled)
     }
 }
 
 @MainActor final class AwakeLog { var calls: [Bool] = [] }
 
+/// What the model asked its owner to show.
+@MainActor final class PromptLog {
+    var signIns = 0
+    var fileChoices = 0
+}
+
 /// Holds every request until `open()`, so a test can pause or cancel mid-download. Cancelling the
 /// waiting request ends it with `CancellationError`, as URLSession does.
-private actor GatedTransport: RangeTransport {
+actor GatedTransport: RangeTransport {
     private let inner: FixtureTransport
     private var isOpen = false
     private var calls = 0

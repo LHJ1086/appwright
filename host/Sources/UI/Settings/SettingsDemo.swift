@@ -143,21 +143,24 @@ struct SettingsDemoScenario: ScriptedScenario {
 
     func drive(_ model: ProjectEditorModel, showStatus: @escaping () -> Void) async {}
 
-    /// The iOS SDK model for an SDK scene, in memory: nothing is downloaded or read from disk.
+    /// The iOS SDK library for an SDK scene, in memory: nothing is downloaded or read from disk.
     /// `-sdk-missing` alongside another demo (the editor) shows that screen without the SDK.
-    static func sdkSetup(_ args: [String]) -> SDKSetupModel? {
+    static func sdkSetup(_ args: [String]) -> SDKLibrary? {
         let scene = fromLaunchArguments(args)?.scene
         guard let phase = scene?.sdkPhase ?? (args.contains("-sdk-missing") ? .missing : nil) else { return nil }
         let nowhere = FileManager.default.temporaryDirectory.appendingPathComponent("sdk-demo-\(UUID().uuidString)")
         let pin = SDKCatalog.iphoneos[0] // TODO(multi-sdk B)
+        let catalog = SDKCatalog.Catalog(pins: [pin])
         let loader = SDKIndexLoader(bundled: FileIndexSource(url: nowhere), remote: nil, pin: pin)
         let sizes = SDKSetupModel.Sizes(download: 308_694_968, installed: 83_102_740,
                                         xipURL: URL(string: "https://download.developer.apple.com/Developer_Tools/Xcode_27.2/Xcode_27.2.xip")!)
-        let model = SDKSetupModel(locator: SDKLocator(sdkRoot: nowhere, bundleResources: nowhere), buildPlatform: .device,
-                                  makeInstaller: { SDKInstaller.live(loader: loader, session: $0, sdkRoot: nowhere) },
-                                  loadSizes: { sizes }, phase: phase)
-        if scene == .sdkMissing { model.isPresentingSetup = true }
-        return model
+        let library = SDKLibrary(
+            catalog: catalog, locator: SDKLocator(sdkRoot: nowhere, bundleResources: nowhere, catalog: catalog), buildPlatform: .device,
+            defaults: SDKDefaults(storage: UserDefaults(suiteName: "sdk-demo-\(UUID().uuidString)")!, catalog: catalog),
+            makeInstaller: { _, session in SDKInstaller.live(loader: loader, session: session, sdkRoot: nowhere) },
+            loadSizes: { _ in sizes }, phases: [pin.sdkVersion: phase])
+        if scene == .sdkMissing { library.isPresentingSetup = true }
+        return library
     }
 
     static func fromLaunchArguments(_ args: [String]) -> SettingsDemoScenario? {

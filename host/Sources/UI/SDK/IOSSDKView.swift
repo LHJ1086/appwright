@@ -5,13 +5,16 @@ import UniformTypeIdentifiers
 /// Settings → Signing & Runtime → iOS SDK, and the first-launch setup sheet: get the SDK from Apple (or a Mac),
 /// watch the download, recover from a failure, or see, re-download and delete what's installed.
 struct IOSSDKView: View {
-    @Environment(SDKSetupModel.self) private var model
+    @Environment(SDKLibrary.self) private var library
     @Environment(\.openURL) private var openURL
     @State private var isConfirmingDelete = false
     @State private var isConfirmingCancel = false
 
+    // TODO(multi-sdk C): one screen per version; for now this shows the default version.
+    private var model: SDKSetupModel { library.currentModel }
+
     var body: some View {
-        @Bindable var model = model
+        @Bindable var library = library
         Form {
             switch model.phase {
             case .missing: getSections(outdated: nil)
@@ -25,10 +28,10 @@ struct IOSSDKView: View {
         .settingsAccessibilityLayout()
         .navigationTitle("iOS SDK")
         .navigationBarTitleDisplayMode(.inline)
-        .sheet(isPresented: $model.isSigningIn) {
-            if let url = model.sizes?.signInURL { AppleSignInSheet(url: url, onSignedIn: model.signedIn) }
+        .sheet(isPresented: $library.isSigningIn) {
+            if let url = model.sizes?.signInURL { AppleSignInSheet(url: url, onSignedIn: library.signedIn) }
         }
-        .copyingFileImporter(isPresented: $model.isChoosingFile, allowedContentTypes: [.zip], onCompletion: model.importChosen)
+        .copyingFileImporter(isPresented: $library.isChoosingFile, allowedContentTypes: [.zip], onCompletion: library.importChosen)
         .confirmationDialog("Delete the iOS SDK?", isPresented: $isConfirmingDelete, titleVisibility: .visible) {
             Button("Delete", role: .destructive, action: model.delete)
         } message: {
@@ -65,12 +68,12 @@ struct IOSSDKView: View {
             Text("Until the SDK is installed, you can browse and edit projects, but not build or run them.")
         }
         Section {
-            Button(action: model.signIn) { Label("Sign in with Apple ID", systemImage: "person.crop.circle") }
+            Button(action: model.startDownload) { Label("Sign in with Apple ID", systemImage: "person.crop.circle") }
         } footer: {
             Text("Appwright reads only Apple's download session from the sign-in page and keeps it in memory. It's never saved.")
         }
         Section {
-            Button(action: model.chooseFile) { Label("Import from a Mac", systemImage: "laptopcomputer.and.arrow.down") }
+            Button(action: library.chooseFile) { Label("Import from a Mac", systemImage: "laptopcomputer.and.arrow.down") }
         } footer: {
             Text("On a Mac with Xcode \(SDKCatalog.iphoneos[0].sdkVersion /* TODO(multi-sdk B) */), run make-sdk-slice.py with --zip, then choose the zip here.")
         }
@@ -120,12 +123,12 @@ struct IOSSDKView: View {
         }
         Section {
             switch problem.action {
-            case .signIn: Button(action: model.signIn) { Label("Sign in with Apple ID", systemImage: "person.crop.circle") }
+            case .signIn: Button { model.perform(.signIn) } label: { Label("Sign in with Apple ID", systemImage: "person.crop.circle") }
             case .openAgreement(let url):
                 Button { openURL(url) } label: { Label("Open the agreement", systemImage: "arrow.up.right.square") }
                 Button(action: model.startDownload) { Label("Try again", systemImage: "arrow.clockwise") }
             case .retry: Button(action: model.startDownload) { Label("Try again", systemImage: "arrow.clockwise") }
-            case .chooseFile: Button(action: model.chooseFile) { Label("Choose another zip", systemImage: "doc.zipper") }
+            case .chooseFile: Button(action: library.chooseFile) { Label("Choose another zip", systemImage: "doc.zipper") }
             case .none: EmptyView()
             }
             Button(action: model.dismissFailure) { Label("Start over", systemImage: "arrow.uturn.backward") }

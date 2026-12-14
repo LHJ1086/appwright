@@ -52,7 +52,7 @@ struct SigningRuntimeView: View {
 
     private static let log = Logger(subsystem: "studio.blackpaw.appwright", category: "p12-import")
 
-    @Environment(SDKSetupModel.self) private var sdk
+    @Environment(SDKLibrary.self) private var sdk
     @Environment(IncomingP12Router.self) private var incomingP12
     @State private var isPickingFile = false
     @State private var pending: PendingP12?
@@ -157,7 +157,7 @@ struct SigningRuntimeView: View {
     private var sdkSection: some View {
         Section {
             NavigationLink(value: SettingsDestination.iosSDK) {
-                SettingsRow(icon: .iosSDK, title: "iOS SDK", status: sdk.rowStatus)
+                SettingsRow(icon: .iosSDK, title: "iOS SDK", status: sdk.currentModel.rowStatus)
             }
             .id(Self.sdkRowID)
         } header: {

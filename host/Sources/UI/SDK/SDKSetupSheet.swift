@@ -4,7 +4,7 @@ import SwiftUI
 /// The iOS SDK screen as the sheet offered at launch while the SDK is missing. It closes itself once the SDK is
 /// installed; "Not now" leaves building off until the person comes back through Settings or a project's notice.
 struct SDKSetupSheet: View {
-    @Environment(SDKSetupModel.self) private var model
+    @Environment(SDKLibrary.self) private var library
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -12,7 +12,7 @@ struct SDKSetupSheet: View {
             IOSSDKView()
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
-                        if case .installed = model.phase { Button("Done") { dismiss() } } else { Button("Not now") { dismiss() } }
+                        if case .installed = library.currentModel.phase { Button("Done") { dismiss() } } else { Button("Not now") { dismiss() } }
                     }
                 }
         }
@@ -21,7 +21,7 @@ struct SDKSetupSheet: View {
 
 /// The strip a project shows while building is off: why, and a way to get the SDK.
 struct SDKMissingNotice: View {
-    @Environment(SDKSetupModel.self) private var model
+    @Environment(SDKLibrary.self) private var library
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
@@ -40,10 +40,16 @@ struct SDKMissingNotice: View {
     }
 
     private var button: some View {
-        Button("Get the iOS SDK") { model.isPresentingSetup = true }
+        Button("Get the iOS SDK") { library.isPresentingSetup = true }
             .buttonStyle(.bordered)
             .controlSize(.small)
     }
+}
+
+extension SDKLibrary {
+    /// The model of the default version, for screens that still show one SDK.
+    // TODO(multi-sdk C): replace with the per-version list.
+    var currentModel: SDKSetupModel { (defaultEntry ?? entries[0]).model }
 }
 
 extension SDKSetupModel {

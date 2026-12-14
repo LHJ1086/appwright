@@ -143,4 +143,16 @@ import Testing
             try await installer(freeSpace: 5).importSlice(from: try zipURL("sample-slice"))
         }
     }
+
+    @Test func theDeclaredVersionComesFromTheSlicesSettings() throws {
+        #expect(try SliceZipVersion.declared(by: try zipURL("sample-slice")) == "99.0")
+    }
+
+    @Test func aZipThatIsNotASliceDeclaresNoVersion() throws {
+        let url = dir.url.appendingPathComponent("notes.zip")
+        try Data("not a zip at all".utf8).write(to: url)
+        #expect(throws: SDKImportError.notASliceZip) { try SliceZipVersion.declared(by: url) }
+        let plain = try storedZip(["a.txt": Data("x".utf8)], name: "plain.zip")
+        #expect(throws: SDKImportError.notASliceZip) { try SliceZipVersion.declared(by: plain) }
+    }
 }

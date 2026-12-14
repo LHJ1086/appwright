@@ -26,12 +26,15 @@ public struct SDKDefaults {
         return newestInstalled ?? catalog.newest(sdkName: sdkName)?.sdkVersion
     }
 
+    /// The version last chosen, installed or not.
+    public var stored: String? { storage.string(forKey: Self.storageKey) }
+
     public func current(installed: [String]) -> String? {
-        Self.effectiveDefault(stored: storage.string(forKey: Self.storageKey), installed: installed, catalog: catalog, sdkName: sdkName)
+        Self.effectiveDefault(stored: stored, installed: installed, catalog: catalog, sdkName: sdkName)
     }
 
     /// Remembers `version` as the default. Only an installed version can be the default.
-    public func setDefault(_ version: String, installed: [String]) throws {
+    public func setDefault(_ version: String, installed: [String]) throws(SDKDefaultsError) {
         guard installed.contains(version) else { throw SDKDefaultsError.notInstalled(version) }
         storage.set(version, forKey: Self.storageKey)
     }

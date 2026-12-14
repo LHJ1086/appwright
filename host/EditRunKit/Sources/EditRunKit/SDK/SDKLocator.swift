@@ -98,8 +98,12 @@ public struct SDKLocator: Sendable {
 
     /// `Version` from `<sdk>/SDKSettings.json`; nil when the file is missing or isn't the expected JSON.
     public static func sdkVersion(at sdk: URL) -> String? {
-        guard let data = try? Data(contentsOf: sdk.appendingPathComponent("SDKSettings.json")),
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+        (try? Data(contentsOf: sdk.appendingPathComponent("SDKSettings.json"))).flatMap(version(inSettings:))
+    }
+
+    /// `Version` from the bytes of an `SDKSettings.json`.
+    public static func version(inSettings data: Data) -> String? {
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let version = json["Version"] as? String, !version.isEmpty else { return nil }
         return version
     }

@@ -16,7 +16,7 @@ struct OnDeviceSwiftApp: App {
     /// The notification center keeps its delegate weakly.
     @State private var notificationDelegate: AgentNotificationDelegate
     /// Getting the iOS SDK; gates building app-wide.
-    @State private var sdkSetup: SDKSetupModel
+    @State private var sdkSetup: SDKLibrary
     /// The live SDK model, which launch may offer; screenshot scenes state theirs.
     private let isSDKSetupLive: Bool
 
@@ -61,11 +61,11 @@ struct OnDeviceSwiftApp: App {
     }
 
     /// The live model, and whether it is the live one; screenshot scenes state their own.
-    static func makeSDKSetup(_ args: [String]) -> (model: SDKSetupModel, isLive: Bool) {
+    static func makeSDKSetup(_ args: [String]) -> (model: SDKLibrary, isLive: Bool) {
         #if DEBUG
         if let demo = SettingsDemoScenario.sdkSetup(args) { return (demo, false) }
         #endif
-        return (SDKSetupModel.live(bundleResources: Bundle.main.resourceURL!, buildPlatform: BuildPaths.target.platform), true)
+        return (SDKLibrary.live(bundleResources: Bundle.main.resourceURL!, buildPlatform: BuildPaths.target.platform), true)
     }
 
     /// Where guests install. The UI demo runs on a scratch project store, so it gets a scratch install root too.

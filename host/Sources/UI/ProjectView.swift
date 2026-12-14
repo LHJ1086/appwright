@@ -32,7 +32,7 @@ struct ProjectView: View {
 
     @Environment(\.scenePhase) private var scenePhase
     @Environment(RuntimeServices.self) private var runtime
-    @Environment(SDKSetupModel.self) private var sdk
+    @Environment(SDKLibrary.self) private var sdk
     @State private var isIssuesExpanded = true
     @State private var isShowingStatus = false
     @State private var isShowingBuildSettings = false
