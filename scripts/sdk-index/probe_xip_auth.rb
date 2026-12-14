@@ -4,7 +4,7 @@
 # Phase 0 probe: can the blackpaw-fastlane Apple ID session (FASTLANE_SESSION) fetch the first
 # bytes of an Xcode .xip from download.developer.apple.com, non-interactively?
 #
-#   FASTLANE_SESSION='op://blackpaw studio/rknixum7ahvibl7tuqx6kykgam/FASTLANE_SESSION' \
+#   FASTLANE_SESSION='op://<vault>/Apple/FASTLANE_SESSION' \
 #   BUNDLE_GEMFILE=~/.leo/agents/blackpaw-fastlane/Gemfile \
 #     op run -- bundle exec ruby scripts/sdk-index/probe_xip_auth.rb [--inspect] [URL ...]
 #

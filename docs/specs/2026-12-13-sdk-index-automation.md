@@ -148,5 +148,5 @@ the "post once to Leo Chat and stop" case. Phase 1 `HTTPRangeReader` should send
   (found streaming the real 27.2 .xip). `HTTPRangeReader` sends a fixed `Appwright-sdk-index`.
 - A local run on Dionysus can't use the default `op` token (it can't see the vault). Pass the job's token to the inner
   wrapper without overriding the outer `op`:
-  `NEW_TOK="op://Blackpaw Studio/cpoy6n54lkvyoy35jc5mb3gh2y/credential" op run -- sh -c 'OP_SERVICE_ACCOUNT_TOKEN="$NEW_TOK" <cmd>'`.
+  `NEW_TOK="op://<vault>/<sdk-index vault token item>/credential" op run -- sh -c 'OP_SERVICE_ACCOUNT_TOKEN="$NEW_TOK" <cmd>'`.
   Verified 2026-12-13: a live cookie mint from the copied session, then a ranged read of the 27.2 .xip (206, `xar!`).
