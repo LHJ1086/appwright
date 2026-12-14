@@ -5,20 +5,19 @@
 #   --version   force this Xcode release (skips the pin and PR checks; how a 27.2 dry run reproduces)
 #   --include-rc  let a release candidate count
 #   --dry-run   open_pr prints the body and git/gh commands instead of running them (no GitHub token needed)
-#   --base      ref the PR is cut from and compared with, and the verify worktree's source (default origin/main)
+#   --base      with --dry-run only: the ref the PR is cut from and compared with (default origin/main)
 # Environment: GH_TOKEN_REF (op:// reference of the PAT; default the job vault's item), NOTIFY_GH_TOKEN and
 # NOTIFY_REPO (see notify.sh), KEEP=1 keeps the work dir. Run it under `heavy` (it scans ~2 GB and builds Swift).
+# Needs OP_SERVICE_ACCOUNT_TOKEN (the job's service account) for `op run`.
 #
-# Order: detect -> one scan, two builds -> verify -> open_pr. The Apple cookie is minted once by
-# with-apple-cookie (the script re-runs itself under it) and covers the build and the verify install.
-# Any failure notifies once and exits non-zero; there is no retry loop. Nothing here pushes unless --dry-run is absent.
+# Order: detect -> (only with work to do) mint the Apple cookie around build_verify.sh -> open_pr. The cookie
+# exists only inside build_verify.sh (one scan, two builds, then verify); detect and open_pr never see it, and
+# open_pr alone gets the GitHub token. Any failure notifies once and exits non-zero; there is no retry loop.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 REPO="$(cd "$HERE/../.." && pwd)"
 
-if [ -z "${APPLE_DOWNLOAD_COOKIE:-}" ]; then exec "$HERE/with-apple-cookie" "$0" "$@"; fi
-
-VERSION="" INCLUDE_RC="" DRY="" BASE="origin/main"
+VERSION="" INCLUDE_RC="" DRY="" BASE=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --version) VERSION="${2:?--version needs a value}"; shift 2 ;;
@@ -28,17 +27,14 @@ while [ $# -gt 0 ]; do
     *) echo "usage: run_update.sh [--version X] [--include-rc] [--dry-run] [--base REF]" >&2; exit 2 ;;
   esac
 done
+if [ -n "$BASE" ] && [ -z "$DRY" ]; then echo "error: --base is for --dry-run only; a real run is based on origin/main" >&2; exit 2; fi
+BASE="${BASE:-origin/main}"
 GH_TOKEN_REF="${GH_TOKEN_REF:-op://appwright-sdk-index/GitHub Personal Access Token/credential}"
-CATALOG="host/EditRunKit/Sources/EditRunKit/SDK/Index/SDKCatalog.swift"
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/sdk-index-run.XXXXXX")"
-VERIFY_WT="$WORK/verify-wt"
-cleanup() {
-  git -C "$REPO" worktree remove --force "$VERIFY_WT" 2>/dev/null || true
-  [ "${KEEP:-0}" = 1 ] || rm -rf "$WORK"
-}
-trap cleanup EXIT
+trap '[ "${KEEP:-0}" = 1 ] || rm -rf "$WORK"' EXIT
 exec > >(tee -a "$WORK/run.log") 2>&1
+git -C "$REPO" worktree prune 2>/dev/null || true  # forget verify worktrees an earlier killed run left behind
 
 fail() {  # fail <what>: notify once, stop
   echo "FAILED: $1" >&2
@@ -46,41 +42,26 @@ fail() {  # fail <what>: notify once, stop
   exit 1
 }
 with_gh_token() { GH_TOKEN="$GH_TOKEN_REF" op run -- "$@"; }
-pyf() { python3 -I "$HERE/$1" "${@:2}"; }
 
 echo "== detect"
 DETECT_ARGS=(); [ -z "$VERSION" ] || DETECT_ARGS+=(--version "$VERSION"); [ -z "$INCLUDE_RC" ] || DETECT_ARGS+=(--include-rc)
-if [ -n "$VERSION" ]; then pyf detect.py ${DETECT_ARGS[@]+"${DETECT_ARGS[@]}"} > "$WORK/detect.json" || fail "detect failed"
+if [ -n "$VERSION" ]; then python3 -I "$HERE/detect.py" ${DETECT_ARGS[@]+"${DETECT_ARGS[@]}"} > "$WORK/detect.json" || fail "detect failed"
 else with_gh_token python3 -I "$HERE/detect.py" ${DETECT_ARGS[@]+"${DETECT_ARGS[@]}"} > "$WORK/detect.json" || fail "detect failed"; fi
 cat "$WORK/detect.json"
 if [ "$(python3 -I -c 'import json,sys; print(len(json.load(open(sys.argv[1]))))' "$WORK/detect.json")" = 0 ]; then
   echo "no new release"; exit 0
 fi
-field() { python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$WORK/detect.json" "$1"; }
-URL="$(field url)"; SDK_VERSION="$(field sdkVersion)"
+SDK_VERSION="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["sdkVersion"])' "$WORK/detect.json")"
 
-echo "== build indexes from $URL"
-PREV="$HERE/$(pyf pins.py read iphoneos resourceName).json"
-pyf build_all.py --xip "$URL" --url "$URL" --from-index "$PREV" --out-dir "$WORK/out" --report "$WORK/report.json" \
-  > "$WORK/build.json" || fail "building the indexes failed (auth, unreachable .xip or a changed archive format)"
-SDK_JSON="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["sdk"])' "$WORK/build.json")"
-TESTING_JSON="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["testing"])' "$WORK/build.json")"
-SDK_SHA="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["sdkSha256"])' "$WORK/build.json")"
-cat "$WORK/report.json"
-
-echo "== verify (installs the SDK from the new index, compiles the samples)"
-git -C "$REPO" worktree add --detach "$VERIFY_WT" "$BASE" > /dev/null || fail "could not make the verify worktree at $BASE"
-cp "$SDK_JSON" "$TESTING_JSON" "$VERIFY_WT/scripts/sdk-index/"
-python3 -I "$VERIFY_WT/scripts/sdk-index/pins.py" update iphoneos --sdk-version "$SDK_VERSION" --sha256 "$SDK_SHA" \
-  --resource-name "iphoneos-$SDK_VERSION" --file "$VERIFY_WT/$CATALOG" || fail "could not update the pin in the verify worktree"
-XIP_URL="$URL" SLICE=- "$VERIFY_WT/scripts/sdk-e2e.sh" > "$WORK/verify.log" 2>&1 || echo "verify exited non-zero"
-tail -n 12 "$WORK/verify.log"
-git -C "$REPO" worktree remove --force "$VERIFY_WT" 2>/dev/null || true
+echo "== build and verify (Apple cookie minted for this step only)"
+"$HERE/with-apple-cookie" "$HERE/build_verify.sh" "$WORK" "$BASE" \
+  || fail "building the indexes failed (auth, unreachable .xip or a changed archive format)"
 
 echo "== open PR${DRY:+ (dry run)}"
-PR_ARGS=(--detect "$WORK/detect.json" --sdk-index "$SDK_JSON" --testing-index "$TESTING_JSON" --report "$WORK/report.json"
+PR_ARGS=(--detect "$WORK/detect.json" --sdk-index "$WORK/out/iphoneos-$SDK_VERSION.json"
+         --testing-index "$WORK/out/iphoneos-$SDK_VERSION-testing.json" --report "$WORK/report.json"
          --verify-log "$WORK/verify.log" --base "$BASE")
 [ -z "$DRY" ] || PR_ARGS+=(--dry-run)
-if [ -n "$DRY" ]; then pyf open_pr.py "${PR_ARGS[@]}" || fail "open_pr failed"
+if [ -n "$DRY" ]; then python3 -I "$HERE/open_pr.py" "${PR_ARGS[@]}" || fail "open_pr failed"
 else with_gh_token python3 -I "$HERE/open_pr.py" "${PR_ARGS[@]}" || fail "open_pr failed"; fi
 echo "== done"

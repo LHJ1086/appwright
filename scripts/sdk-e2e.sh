@@ -12,6 +12,8 @@
 #   OUT   env: install dir (default: a fresh temp dir, deleted afterwards unless KEEP=1)
 #   PROFILE env: device (default: the iPhone's 2 runs at once, 8 MB requests) or mac (4 runs, one request each)
 #   CONCURRENCY, WINDOW_MB env: override the profile's settings
+# Builds, compiles and sample runs get a scrubbed environment (no OP_SERVICE_ACCOUNT_TOKEN, GH_TOKEN, NOTIFY_GH_TOKEN
+# or cookie); only a remote install keeps the cookie.
 # Run it under `heavy` (release build plus ~300 MB of xz decode). Exit 0 only on a zero diff.
 set -euo pipefail
 
@@ -31,6 +33,12 @@ else
 fi
 [ "$SLICE" = - ] || [ -d "$SLICE" ] || { echo "error: no slice at $SLICE" >&2; exit 2; }
 
+# Least privilege: no step sees the job's 1Password, GitHub or notify tokens, and only the install that
+# fetches from Apple sees the download cookie (builds, compiles and sample runs execute code that can read env).
+NO_TOKENS=(env -u OP_SERVICE_ACCOUNT_TOKEN -u GH_TOKEN -u NOTIFY_GH_TOKEN)
+NO_SECRETS=("${NO_TOKENS[@]}" -u "$COOKIE_ENV")
+if [ -n "$XIP_URL" ]; then FETCH_ENV=("${NO_TOKENS[@]}"); else FETCH_ENV=("${NO_SECRETS[@]}"); fi
+
 SERVER_PID=""
 cleanup() {
   [ -n "$SERVER_PID" ] && kill "$SERVER_PID" 2>/dev/null || true
@@ -39,8 +47,8 @@ cleanup() {
 trap cleanup EXIT
 
 echo "== build SDKFetchE2E (release)"
-(cd "$REPO/host/EditRunKit" && swift build -c release --product SDKFetchE2E 2>&1 | tail -1)
-TOOL="$(cd "$REPO/host/EditRunKit" && swift build -c release --show-bin-path)/SDKFetchE2E"
+(cd "$REPO/host/EditRunKit" && "${NO_SECRETS[@]}" swift build -c release --product SDKFetchE2E 2>&1 | tail -1)
+TOOL="$(cd "$REPO/host/EditRunKit" && "${NO_SECRETS[@]}" swift build -c release --show-bin-path)/SDKFetchE2E"
 
 if [ -n "$XIP_URL" ]; then
   echo "== install from ${XIP_URL%%\?*}"
@@ -58,7 +66,7 @@ fi
 
 echo "== install into $OUT"
 START=$(python3 -c 'import time; print(time.time())')
-/usr/bin/time -l "$TOOL" "${XIP_ARGS[@]}" --index "$INDEX" --out "$OUT" \
+/usr/bin/time -l "${FETCH_ENV[@]}" "$TOOL" "${XIP_ARGS[@]}" --index "$INDEX" --out "$OUT" \
   --profile "${PROFILE:-device}" ${CONCURRENCY:+--concurrency "$CONCURRENCY"} ${WINDOW_MB:+--window-mb "$WINDOW_MB"} \
   2> "$OUT/.time.txt"
 END=$(python3 -c 'import time; print(time.time())')
@@ -84,7 +92,7 @@ if [ "$SLICE" = - ]; then
   SDK_VERSION="$(python3 -I "$REPO/scripts/sdk-index/pins.py" read iphoneos sdkVersion)"
   echo "== compile samples against $INSTALLED (Xcode $(xcrun -f swift-frontend 2>/dev/null | sed 's|.*/Xcode[^/]*/|Xcode/|'))"
   for sample in app macros; do
-    if SDKDIR="$INSTALLED" SDK_VER="$SDK_VERSION" "$REPO/scripts/dryrun.sh" ios "$sample" "$OUT/compile-$sample" cold > "$OUT/compile-$sample.log" 2>&1; then
+    if "${NO_SECRETS[@]}" SDKDIR="$INSTALLED" SDK_VER="$SDK_VERSION" "$REPO/scripts/dryrun.sh" ios "$sample" "$OUT/compile-$sample" cold > "$OUT/compile-$sample.log" 2>&1; then
       echo "compile $sample: ok"
     else
       echo "compile $sample: FAIL"; tail -20 "$OUT/compile-$sample.log"; DIFF=1
@@ -92,7 +100,7 @@ if [ "$SLICE" = - ]; then
   done
   GUEST_TESTS="$REPO/scripts/sim-guest-tests.sh"
   if [ -x "$GUEST_TESTS" ]; then
-    SDKDIR="$INSTALLED" "$GUEST_TESTS" && echo "guest-tests sample: ok" || { echo "guest-tests sample: FAIL"; DIFF=1; }
+    "${NO_SECRETS[@]}" SDKDIR="$INSTALLED" "$GUEST_TESTS" && echo "guest-tests sample: ok" || { echo "guest-tests sample: FAIL"; DIFF=1; }
   else
     echo "guest-tests sample: skipped (not on main)"
   fi
