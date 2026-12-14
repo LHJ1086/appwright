@@ -26,9 +26,10 @@ def row(number, build, release, sdk=None, url=None):
 
 
 def detect(rows=ROWS, pinned="27.2", include_rc=False, has_pr=lambda ref: False, log=None, version=None,
-           pinned_build=None):
+           pinned_build=None, pinned_url=None):
     return D.detect(rows, pinned_sdk_version=pinned, include_rc=include_rc, has_pr=has_pr,
-                    log=log or (lambda _m: None), force_version=version, pinned_build=pinned_build)
+                    log=log or (lambda _m: None), force_version=version, pinned_build=pinned_build,
+                    pinned_url=pinned_url)
 
 
 class UntrustedFieldTests(unittest.TestCase):
@@ -112,6 +113,24 @@ class DetectTests(unittest.TestCase):
         c = detect(rows, pinned="27.3", pinned_build="27C47", include_rc=True,
                    has_pr=lambda ref: asked.append(ref) or ref == "27.3-rc1")
         self.assertEqual((c.ref, asked), ("27.3", ["27.3"]))
+
+    def test_an_rc_and_final_sharing_a_build_are_told_apart_by_the_pinned_url(self):
+        rows = [r for r in ROWS if r["version"]["number"] == "27.1" and ("rc" in r["version"]["release"]
+                                                                       or r["version"]["release"].get("release"))]
+        self.assertEqual([r["version"]["build"] for r in rows], ["27A9275", "27A9275"])
+        self.assertTrue(rows[0]["version"]["release"].get("release"), "real feed order: the final comes first")
+        rc_url = next(r["links"]["download"]["url"] for r in rows if "rc" in r["version"]["release"])
+        final_url = next(r["links"]["download"]["url"] for r in rows if r["version"]["release"].get("release"))
+        c = detect(rows, pinned="27.1", pinned_build="27A9275", pinned_url=rc_url)
+        self.assertEqual((c.ref, c.url), ("27.1", final_url))
+        self.assertIsNone(detect(rows, pinned="27.1", pinned_build="27A9275", pinned_url=final_url, include_rc=True))
+        # no url: build-only match, as before
+        self.assertIsNone(detect(rows, pinned="27.1", pinned_build="27A9275"))
+
+    def test_a_same_sdk_point_release_counts_as_newer(self):
+        rows = [row("27.2.1", "27B60", {"release": True}, sdk="27.2")] + list(ROWS)
+        c = detect(rows, pinned="27.2", pinned_build="27B52")
+        self.assertEqual((c.ref, c.xcode_build), ("27.2.1", "27B60"))
 
     def test_an_equal_or_older_sdk_gives_nothing(self):
         self.assertIsNone(detect(pinned="27.2"))
