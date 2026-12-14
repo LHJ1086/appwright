@@ -95,7 +95,13 @@ struct ProjectView: View {
                 model.flush()
                 env.builder.flushPendingEdits = nil
             }
+            // The setup sheet and the missing-SDK sheet both drive the sign-in sheet: only one may be up.
+            .onChange(of: sdk.isPresentingSetup) { _, isPresenting in if isPresenting { model.missingSDK = nil } }
             .task {
+                #if DEBUG
+                // `-missing-sdk-project <version>` (screenshot scenes): open the sheet Run would, for that SDK version.
+                if let version = DebugLaunch.value(after: "-missing-sdk-project") { model.missingSDK = MissingSDKRequest(version: version) }
+                #endif
                 if let demo = env.scenario?.agentChat { openAgentDemo(demo) }
                 if env.scenario?.opensAssets == true { isShowingAssets = true }
                 if env.scenario?.opensNetworkAccess == true { showNetworkAccess() }

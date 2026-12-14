@@ -31,32 +31,37 @@ struct MissingSDKSheet: View {
     var body: some View {
         @Bindable var library = library
         NavigationStack {
+            ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 Label {
                     Text(prompt?.title ?? "This project uses the iOS \(version) SDK").font(.headline)
+                        .fixedSize(horizontal: false, vertical: true)
                 } icon: {
                     Image(systemName: "shippingbox").foregroundStyle(.orange)
                 }
-                if let message = prompt?.message { Text(message).font(.subheadline).foregroundStyle(.secondary) }
+                if let message = prompt?.message {
+                    Text(message).font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
                 progress
                 actions
-                Spacer(minLength: 0)
             }
             .padding(20)
             .frame(maxWidth: .infinity, alignment: .leading)
+            }
             .navigationTitle("iOS SDK")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Not now") { dismiss() } } }
-            .sheet(isPresented: $library.isSigningIn) {
-                if let url = model?.sizes?.signInURL { AppleSignInSheet(url: url, onSignedIn: library.signedIn) }
+            .sheet(isPresented: $library.isSigningIn, onDismiss: library.cancelSignIn) {
+                if let url = library.signInVersion.flatMap(library.entry)?.model.sizes?.signInURL { AppleSignInSheet(url: url, onSignedIn: library.signedIn) }
             }
+            .onAppear { library.isPresentingSetup = false }
             .onChange(of: library.isInstalled(version)) { _, isInstalled in
                 guard isInstalled else { return }
                 dismiss()
                 onInstalled()
             }
         }
-        .presentationDetents([.medium])
+        .presentationDetents([.medium, .large])
     }
 
     @ViewBuilder private var progress: some View {
@@ -90,11 +95,11 @@ struct MissingSDKSheet: View {
             ForEach(prompt?.actions ?? [], id: \.self) { action in
                 switch action {
                 case let .download(v):
-                    Button { library.download(v) } label: { Text("Download the iOS \(v) SDK").frame(maxWidth: .infinity) }
+                    Button { library.download(v) } label: { Text("Download the iOS \(v) SDK").multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity) }
                         .buttonStyle(.borderedProminent)
                         .disabled(isBusy)
                 case let .useDefault(d):
-                    Button { dismiss(); onUseDefault(d) } label: { Text("Use \(d) for this project").frame(maxWidth: .infinity) }
+                    Button { dismiss(); onUseDefault(d) } label: { Text("Use \(d) for this project").multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity) }
                         .buttonStyle(.bordered)
                         .disabled(isBusy)
                 }

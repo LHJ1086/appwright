@@ -186,6 +186,9 @@ struct SettingsDemoScenario: ScriptedScenario {
             (phases, versions) = (scene.sdkPhases, scene.versions)
         } else if UIDemo.Scene.fromLaunchArguments(args) == .buildSettingsSDK {
             (phases, versions) = (["27.3": .missing, "27.2": Scene.sdkInstalledRow.sdkPhases["27.2"]!], ["27.3", "27.2"])
+        } else if args.contains("-missing-sdk-project") {
+            // 27.3 isn't installed, 27.2 is (and is the default): the sheet offers the download and 27.2.
+            (phases, versions) = (["27.3": .missing, "27.2": Scene.sdkInstalledRow.sdkPhases["27.2"]!], ["27.3", "27.2"])
         } else if args.contains("-sdk-missing") {
             (phases, versions) = ([Scene.realVersion: .missing], [Scene.realVersion])
         } else {

@@ -248,7 +248,7 @@ struct UIDemo: ScriptedScenario {
     let scene: Scene
     let openProjectID: UUID?
     /// `-sdk-missing`: the editor scene shows the project without the iOS SDK, so it never builds.
-    var isSDKMissing = DebugLaunch.contains("-sdk-missing")
+    var isSDKMissing = DebugLaunch.contains("-sdk-missing") || DebugLaunch.contains("-missing-sdk-project")
     /// Apps scenes: the installed app shown as running.
     var runningApp: (projectID: UUID, bundleId: String)?
     /// Accessory scenes: the project whose chat runs with the project closed.
