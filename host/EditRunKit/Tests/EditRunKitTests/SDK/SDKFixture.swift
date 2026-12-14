@@ -16,6 +16,11 @@ enum SDKFixture {
         String(decoding: try data("sample-index", "sha256"), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    static func testingIndexBytes() throws -> Data { try data("sample-testing-index", "json") }
+    static func testingIndexSHA256() throws -> String {
+        String(decoding: try data("sample-testing-index", "sha256"), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     /// Chunk records straight from the fixture JSON, so decoder tests don't depend on the index model.
     struct RawChunk: Decodable { let i: Int; let off: Int; let clen: Int; let ulen: Int; let uoff: Int; let raw: Bool }
     static func rawChunks() throws -> [RawChunk] {
