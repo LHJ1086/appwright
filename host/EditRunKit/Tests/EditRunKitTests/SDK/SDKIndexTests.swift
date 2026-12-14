@@ -40,6 +40,19 @@ import Testing
         #expect(index.entries.first { $0.path.hasSuffix("Big.tbd") }?.transform == .tbdArm64)
     }
 
+    /// The Testing component index (`make_fixture.py --component testing`) is an ordinary format-1 index
+    /// rooted at the platform's Developer dir; the existing validator accepts it and its pin check applies.
+    @Test func loadsTheTestingComponentIndexThroughTheSameLoader() async throws {
+        let pin = SDKCatalog.Pin(sdkName: "iphoneos", sdkVersion: "99.0", indexSHA256: try SDKFixture.testingIndexSHA256(),
+                                 resourceName: "sample-testing-index")
+        let loader = SDKIndexLoader(bundled: Source(data: try SDKFixture.testingIndexBytes()), remote: nil, pin: pin)
+        let index = try await loader.load()
+        #expect(index.sdkPrefix.hasSuffix("/iPhoneOS.platform/Developer"))
+        #expect(index.files.count == index.totals.files)
+        #expect(index.files.contains { $0.path.hasSuffix("Testing.framework/Testing") })
+        #expect(index.files.contains { $0.src != nil })
+    }
+
     @Test func rejectsHashMismatch() async throws {
         let loader = SDKIndexLoader(bundled: Source(data: try SDKFixture.indexBytes()), remote: nil,
                                     pin: pin(String(repeating: "0", count: 64)))

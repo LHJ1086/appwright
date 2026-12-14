@@ -108,14 +108,19 @@ class AgainstRangeServer(CookieEnvMixin, unittest.TestCase):
         self.assertEqual(self.reader().total_size, len(self.xip.data))
 
     def test_cookie_is_sent_and_never_leaks_into_errors(self):
-        before = self.stats["with_cookie"]
-        r = self.reader()
+        stats = {"requests": 0, "bytes_served": 0, "statuses": {}, "with_cookie": 0, "ranges": []}
+        served = Served(RS.make_handler(self.fd, len(self.xip.data), stats, threading.Lock()))
+        self.addCleanup(served.stop)
+        r = H.HTTPRangeReader(f"http://127.0.0.1:{served.port}/x.xip", cookie_env=ENV, sleep=lambda _s: None)
+        self.addCleanup(r.close)
         r.read_range(0, 10)
-        self.assertEqual(self.stats["with_cookie"], before + 1)
         with self.assertNoLogs(level="DEBUG"):
             with self.assertRaises(X.FormatError) as cm:
                 r.read_range(len(self.xip.data) - 3, 10)  # past the end: server clamps -> mismatch
         self.assertNotIn("SECRET", str(cm.exception))
+        # The server counts a request after answering it; the second request on the keep-alive connection
+        # starts only after the first was counted.
+        self.assertGreaterEqual(stats["with_cookie"], 1)
 
     def test_build_index_over_http_equals_build_index_over_a_local_file(self):
         with tempfile.TemporaryDirectory() as tmp:

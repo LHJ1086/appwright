@@ -2,7 +2,7 @@
 """Build the SDK index (format 1) for one Xcode .xip: where each slice file sits in the archive.
 
 usage: build_sdk_index.py --xip <local .xip or https URL> --url <download url> --out <json>
-           (--slice-dir <dir> | --from-index <previous index json>) [--report <json>] [--workers 8]
+           [--component sdk|testing] (--slice-dir <dir> | --from-index <previous index json>) [--report <json>] [--workers 8]
 
 The slice dir defines the entry set: every file, dir and symlink under it (lstat, so
 the slice's own symlinks stay symlinks). Each file is found in the archive by walking
@@ -14,6 +14,11 @@ sha256 is printed and is what the app pins. See docs/sdk-index-format.md.
 --from-index takes the entry set from a previous index instead (the next Xcode release has no
 slice yet). There is no reference copy then, so a file the new archive lacks is left out and a
 file whose hash differs is kept; both are listed (paths only) in --report.
+
+--component testing builds the second index, for Swift Testing: the files under
+iPhoneOS.platform/Developer that components.TESTING_GLOBS select. Its sdkPrefix is that
+Developer root, it needs neither a slice nor a previous index, and the output is named
+iphoneos-<ver>-testing.json (the app tells the two files apart by their pins).
 """
 from __future__ import annotations
 
@@ -34,6 +39,7 @@ from pathlib import Path
 from typing import Callable, Iterator, Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import components as C  # noqa: E402
 import http_range as H  # noqa: E402
 import xip_format as X  # noqa: E402
 
@@ -253,8 +259,13 @@ class Report:
 class Expected:
     """What each planned file should hash to. Strict (slice) mode raises on a mismatch or a missing
     file; otherwise (previous index) both are reported."""
-    digest_of: Callable[[str], str]
+    digest_of: Callable[[str], Optional[str]]  # None: no reference for this file
     strict: bool
+
+    @staticmethod
+    def unchecked() -> "Expected":
+        """No reference at all: the archive is the source of truth (the glob-selected Testing component)."""
+        return Expected(lambda _rel: None, False)
 
     @staticmethod
     def from_slice(slice_dir: Path) -> "Expected":
@@ -312,7 +323,8 @@ def build_component(scan: Scan, reader: X.RangeReader, url: str, plan: Plan, exp
             raise IndexError_(f"cpio name at {e.header_off} is not './{e.name}' (the app assumes './' names)")
         data, transform = transform_bytes(rel, cache.bytes(e.data_off, e.data_end))
         digest = hashlib.sha256(data).hexdigest()
-        if digest != expected.digest_of(rel):
+        want = expected.digest_of(rel)
+        if want is not None and digest != want:
             if expected.strict:
                 raise IndexError_(f"archive bytes differ from the slice copy: {rel}")
             changed.append(rel)
@@ -346,6 +358,19 @@ def build_component(scan: Scan, reader: X.RangeReader, url: str, plan: Plan, exp
     return index, Report(tuple(sorted(missing)), tuple(sorted(changed)))
 
 
+def build_testing_index(scan: Scan, reader: X.RangeReader, url: str,
+                        log: Callable[[str], None] = lambda _m: None) -> tuple[dict, Report]:
+    """The Swift Testing component: files picked from the archive by glob, rooted at the Developer dir.
+    It needs no slice and no previous index; a matched symlink becomes a file entry whose `src` is the
+    real file, like the SDK slice's dereferenced symlinks."""
+    root = C.developer_root(scan.prefix)
+    files = C.select(scan.entries, root)
+    if not files:
+        raise IndexError_(f"no Testing files under {root} (did the archive layout change?)")
+    plan: Plan = [(rel, "file", None) for rel in files] + [(d, "dir", None) for d in C.parent_dirs(files)]
+    return build_component(scan, reader, url, plan, Expected.unchecked(), prefix=root, log=log)
+
+
 def build_index(reader: X.RangeReader, url: str, slice_dir: Path,
                 exclude: tuple[str, ...] = DEFAULT_EXCLUDE, workers: int = 1,
                 log: Callable[[str], None] = lambda _m: None) -> dict:
@@ -364,13 +389,19 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--xip", required=True)
     ap.add_argument("--url", required=True)
-    src = ap.add_mutually_exclusive_group(required=True)
+    ap.add_argument("--component", choices=("sdk", "testing"), default="sdk",
+                    help="sdk: the iPhoneOS.sdk slice (default); testing: Swift Testing files selected by glob")
+    src = ap.add_mutually_exclusive_group()
     src.add_argument("--slice-dir")
     src.add_argument("--from-index", help="previous index JSON: reuse its entry set instead of a slice")
     ap.add_argument("--report", help="write {missing, changed} paths (JSON); never content")
     ap.add_argument("--out", required=True)
     ap.add_argument("--workers", type=int, default=8)
     args = ap.parse_args(argv)
+    if args.component == "sdk" and not (args.slice_dir or args.from_index):
+        ap.error("--component sdk needs --slice-dir or --from-index")
+    if args.component == "testing" and (args.slice_dir or args.from_index):
+        ap.error("--component testing selects its files by glob; drop --slice-dir/--from-index")
 
     def log(msg: str) -> None:
         print(msg, file=sys.stderr, flush=True)
@@ -378,12 +409,15 @@ def main(argv=None) -> int:
     reader = H.open_reader(args.xip)
     try:
         scan = scan_xip(reader, args.workers, log)
-        if args.slice_dir:
-            slice_dir = Path(args.slice_dir)
-            plan, expected = walk_slice(slice_dir, DEFAULT_EXCLUDE), Expected.from_slice(slice_dir)
+        if args.component == "testing":
+            index, report = build_testing_index(scan, reader, args.url, log)
         else:
-            plan, expected = plan_from_index(json.loads(Path(args.from_index).read_text()))
-        index, report = build_component(scan, reader, args.url, plan, expected, log=log)
+            if args.slice_dir:
+                slice_dir = Path(args.slice_dir)
+                plan, expected = walk_slice(slice_dir, DEFAULT_EXCLUDE), Expected.from_slice(slice_dir)
+            else:
+                plan, expected = plan_from_index(json.loads(Path(args.from_index).read_text()))
+            index, report = build_component(scan, reader, args.url, plan, expected, log=log)
     except (IndexError_, X.FormatError, H.AuthError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
