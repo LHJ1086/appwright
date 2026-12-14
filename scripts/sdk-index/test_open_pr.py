@@ -29,6 +29,9 @@ def index(version="27.3", files=3):
             "chunks": [{"i": 1}], "entries": [{"kind": "file"}] * files + [{"kind": "dir"}] * 2}
 
 
+OK = {"status": "ok", "sdkCompiler": "swiftlang-6.4.2.1.9", "appCompiler": "swiftlang-6.4.2.1.9", "reason": ""}
+
+
 class Fixture(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -47,7 +50,7 @@ class Fixture(unittest.TestCase):
         self.open_prs = []  # what `gh pr list --state open` returns
         self.fail_on = None  # substring of a command line whose run raises
 
-    def inputs(self, missing=(), changed=(), verify="VERIFY RESULT: pass\n", detect=None, toolchain=None):
+    def inputs(self, missing=(), changed=(), verify="VERIFY RESULT: pass\n", detect=None, toolchain=OK):
         return O.Inputs(detect=detect or DETECT, sdk_path=self.sdk, testing_path=self.testing,
                         report={"missing": list(missing), "changed": list(changed)}, verify_log=verify,
                         toolchain=toolchain)
@@ -93,12 +96,17 @@ class ToolchainTests(Fixture):
         self.assertFalse(draft)
         self.assertNotIn("swiftlang", body)
 
-    def test_unknown_adds_a_warning_and_changes_nothing_else(self):
+    def test_unknown_fails_closed_to_a_draft_with_a_warning(self):
         title, draft, body = self.title_and_draft(toolchain={"status": "unknown", "reason": "no interface"})
         self.assertNotIn("toolchain bump", title)
-        self.assertFalse(draft)
+        self.assertTrue(draft)
         self.assertIn("Could not compare", body)
         self.assertIn("no interface", body)
+
+    def test_a_missing_report_is_treated_as_unknown(self):
+        _, draft, body = self.title_and_draft(toolchain=None)
+        self.assertTrue(draft)
+        self.assertIn("Could not compare", body)
 
     def test_a_failed_verify_with_a_newer_compiler_keeps_the_toolchain_text_first(self):
         _, draft, body = self.title_and_draft(toolchain=NEWER, verify="VERIFY RESULT: fail\n")

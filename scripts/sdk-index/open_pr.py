@@ -112,14 +112,22 @@ def _log_tail(log_text: str) -> str:
     return _plain_log(redact_home(diagnostics.failure_report(log_text, LOG_TAIL_LINES)[-MAX_LOG_TAIL_CHARS:]))
 
 
+UNKNOWN_TOOLCHAIN = {"status": "unknown", "reason": "no toolchain check result"}
+
+
 def needs_toolchain_bump(toolchain: Optional[Mapping]) -> bool:
     return bool(toolchain) and toolchain.get("status") == "newer"
 
 
+def toolchain_unverified(toolchain: Optional[Mapping]) -> bool:
+    """Fail closed: anything but a definite ok or newer (unknown, missing, malformed) is a draft."""
+    return not toolchain or toolchain.get("status") not in ("ok", "newer")
+
+
 def toolchain_note(toolchain: Optional[Mapping]) -> str:
     """What leads the body: the bump explanation, or a warning when the comparison couldn't be made."""
-    if not toolchain:
-        return ""
+    if toolchain_unverified(toolchain):
+        toolchain = {**UNKNOWN_TOOLCHAIN, **(toolchain or {}), "status": "unknown"}
     if needs_toolchain_bump(toolchain):
         return (f"Built by {_plain(toolchain['sdkCompiler'])}; the app's compiler is {_plain(toolchain['appCompiler'])}. "
                 "Moving to this SDK needs an app release with a rebuilt toolchain.\n\n"
@@ -320,7 +328,7 @@ def run(inputs: Inputs, *, dry_run: bool, runner: Callable[[Command, Mapping], N
     scratch = scratch_root / f"sdk-index-{d['ref']}"
     body_file = scratch_root / f"sdk-index-{d['ref']}.body.md"
     bump = needs_toolchain_bump(inputs.toolchain)
-    plan = plan_commands(inputs, repo_root, scratch, repo, draft=not verified or bump, body_file=body_file, base=base,
+    plan = plan_commands(inputs, repo_root, scratch, repo, draft=not verified or bump or toolchain_unverified(inputs.toolchain), body_file=body_file, base=base,
                          needs_bump=bump)
     commands = plan.all
     if dry_run:
@@ -355,7 +363,7 @@ def run(inputs: Inputs, *, dry_run: bool, runner: Callable[[Command, Mapping], N
         for argv in plan.cleanup:
             _tolerant(runner, argv, plain_env)
         body_file.unlink(missing_ok=True)
-    out(f"opened {'draft ' if not verified or bump else ''}PR for {plan.branch}")
+    out(f"opened {'draft ' if not verified or bump or toolchain_unverified(inputs.toolchain) else ''}PR for {plan.branch}")
     close_superseded(runner, query, repo, d, plan.branch, with_token, out)
     return Result("opened", tuple(tuple(c) for c in commands), body)
 

@@ -86,7 +86,7 @@ tail, in the verify output and the PR body; `time -l` stats are dropped. Verify 
 the app's vendored frontend, so a separate toolchain pre-check (`toolchain_check.py`) compares the
 `// swift-compiler-version:` header of the installed SDK's swiftinterfaces with the compiler pinned in
 `BuildArgs.swift`. A newer SDK compiler makes the PR a draft titled "(needs toolchain bump)" with a leading
-explanation, even when verify passed; equal or older changes nothing; an undeterminable result adds a warning line.
+explanation, even when verify passed; equal or older changes nothing; an undeterminable or missing result adds a warning line and also makes the PR a draft (fail closed).
 
 **PR:** opened on the public repo with a fine-grained PAT (contents + pull requests on
 `blackpaw-studio/appwright` only), held in 1Password. Branch `sdk-index/<ver>`, adds the JSON files and updates the pinned hashes in
