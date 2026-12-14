@@ -95,7 +95,8 @@ struct Runner: Sendable {
                       frameworks: Bundle.main.privateFrameworksURL!,
                       documents: fm.urls(for: .documentDirectory, in: .userDomainMask)[0],
                       caches: fm.urls(for: .cachesDirectory, in: .userDomainMask)[0],
-                      sdks: SDKLocator(sdkRoot: SDKLocator.defaultRoot(fileManager: fm), bundleResources: resources))
+                      sdks: SDKLocator(sdkRoot: SDKLocator.defaultRoot(fileManager: fm), bundleResources: resources,
+                                       catalog: AppCatalog.shared))
     }
 
     /// Fixed per sample+target so every path lld/the frontend embed is identical across runs;

@@ -3,9 +3,8 @@ import Foundation
 import UIKit
 
 extension SDKLibrary {
-    /// The app's library: the bundled indexes, Application Support for the SDKs, URLSession downloads.
-    static func live(bundleResources: URL, buildPlatform: BuildPlatform) -> SDKLibrary {
-        let catalog = SDKCatalog.Catalog.bundled  // TODO(multi-sdk B): constructed once in App and injected
+    /// The app's library: the indexes the catalog names, Application Support for the SDKs, URLSession downloads.
+    static func live(catalog: SDKCatalog.Catalog, projectsRoot: URL, bundleResources: URL, buildPlatform: BuildPlatform) -> SDKLibrary {
         let locator = SDKLocator(sdkRoot: SDKLocator.defaultRoot(), bundleResources: bundleResources, catalog: catalog)
         func loader(_ pin: SDKCatalog.Pin) -> SDKIndexLoader {
             let index = bundleResources.appendingPathComponent("SDKIndex/\(pin.resourceName).json")
@@ -22,7 +21,7 @@ extension SDKLibrary {
                     SDKSetupModel.Sizes(download: $0.totals.downloadBytes, installed: $0.totals.installedBytes, xipURL: $0.xip.url)
                 }
             },
-            projectsUsing: { _ in [] },  // TODO(multi-sdk B): the project store's projects(usingSDK:)
+            projectsUsing: { version in ProjectStore(root: projectsRoot).projects(usingSDK: version).map(\.name) },
             setIdleTimerDisabled: { UIApplication.shared.isIdleTimerDisabled = $0 })
     }
 }

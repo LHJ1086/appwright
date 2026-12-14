@@ -97,7 +97,7 @@ struct SettingsDemoScenario: ScriptedScenario {
             case .sdkPaused: .downloading(completed: 212_000_000, total: 308_694_968, isPaused: true)
             case .sdkErrorSession: .failed(.download(.sessionExpired))
             case .sdkErrorStorage: .failed(.download(.insufficientStorage(needed: 463_042_452, available: 118_400_000)))
-            case .sdkErrorImport: .failed(.importing(.checksumMismatch("System/Library/Frameworks/UIKit.framework/UIKit.tbd")))
+            case .sdkErrorImport: .failed(.importing(.checksumMismatch("System/Library/Frameworks/UIKit.framework/UIKit.tbd"), version: SDKCatalog.iphoneos[0].sdkVersion))
             case .sdkInstalled, .sdkInstalledRow: .installed(version: SDKCatalog.iphoneos[0].sdkVersion /* TODO(multi-sdk B) */, bytes: 83_102_740)
             default: nil
             }

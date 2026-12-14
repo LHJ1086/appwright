@@ -3,7 +3,7 @@ import Foundation
 /// What to ask when a project's SDK isn't installed: download it, or move the project to the default SDK.
 /// Only actions that can succeed are offered.
 public struct MissingSDKPrompt: Equatable, Sendable {
-    public enum Action: Equatable, Sendable {
+    public enum Action: Hashable, Sendable {
         case download(String)
         case useDefault(String)
     }

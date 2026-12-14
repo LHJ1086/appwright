@@ -42,6 +42,11 @@ struct OnDeviceSwiftApp: App {
         Task { AppShortcutsRefresh.update() }
         let installRoot = Self.installRoot(DebugLaunch.arguments)
         Task.detached(priority: .utility) { GuestInstaller(root: installRoot).sweepAbandonedSnapshots() }
+        // Module caches used to be one per target; each SDK version has its own now, so the old folders are dead weight.
+        let caches = BuildPaths.live().caches
+        Task.detached(priority: .utility) {
+            ModuleCachePath.removeLegacy(in: caches, targets: RunConfig.Target.allCases.map(\.rawValue))
+        }
         #if DEBUG
         // Scripts can't tap the system's "Open in Appwright?" prompt that `simctl openurl` raises, so `-open-run-link <url>`
         // hands the link to the same router at launch, where it waits for the app to be ready like a cold-start link.
@@ -65,7 +70,8 @@ struct OnDeviceSwiftApp: App {
         #if DEBUG
         if let demo = SettingsDemoScenario.sdkSetup(args) { return (demo, false) }
         #endif
-        return (SDKLibrary.live(bundleResources: Bundle.main.resourceURL!, buildPlatform: BuildPaths.target.platform), true)
+        return (SDKLibrary.live(catalog: AppCatalog.shared, projectsRoot: BuildPaths.live().projectsRoot,
+                                bundleResources: Bundle.main.resourceURL!, buildPlatform: BuildPaths.target.platform), true)
     }
 
     /// Where guests install. The UI demo runs on a scratch project store, so it gets a scratch install root too.
@@ -81,7 +87,7 @@ struct OnDeviceSwiftApp: App {
         #if DEBUG
         if UIDemo.Scene.fromLaunchArguments(args) != nil { return UIDemo.projectStore() }
         #endif
-        return ProjectStore(root: BuildPaths.live().projectsRoot)
+        return ProjectStore(root: BuildPaths.live().projectsRoot, defaultSDKVersion: AppCatalog.defaultSDKVersion)
     }
 
     /// Guest notifications' center (P-12): Appwright's own, except in the notify e2e, which grants authorization

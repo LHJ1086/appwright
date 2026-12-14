@@ -135,10 +135,11 @@ struct EditorEnvironment {
     let importModel: ProjectImportModel
 
     /// "27.2 (this iPhone)": the minimum iOS builds target now, and why.
-    @MainActor var minimumOSLabel: String {
+    @MainActor func minimumOSLabel(projectSDK: String) -> String {
         if let override = scenario?.minimumOSLabelOverride { return override }
         return BuildPaths.live().toolchain.resolveTarget(platform: BuildPaths.target.platform,
-                                                         deviceOS: ProcessInfo.processInfo.operatingSystemVersion).label
+                                                         deviceOS: ProcessInfo.processInfo.operatingSystemVersion,
+                                                         projectSDK: projectSDK).label
     }
 
     /// Whether the ⋯ menu offers Packages: where the agent can add them, and in the screenshot scenes.
@@ -189,7 +190,7 @@ struct EditorEnvironment {
             return try await importer.resolvePackages(staged, source: packages.source, store: packages.store)
         }
         return ProjectImportModel(importer: importer, fetchGitHub: fetchGitHub, resolvePackages: resolve,
-                                  isAgentBusy: isBusy)
+                                  isAgentBusy: isBusy, defaultSDKVersion: AppCatalog.defaultSDKVersion)
     }
 }
 
