@@ -18,6 +18,7 @@ from urllib.parse import urljoin, urlsplit
 import xip_format as X
 
 DEFAULT_COOKIE_ENV = "APPLE_DOWNLOAD_COOKIE"
+USER_AGENT = "Appwright-sdk-index"  # Apple's CDN 401s a request with none; no contact address by policy
 MAX_REDIRECTS = 5
 MAX_RETRIES = 3
 RETRY_BACKOFF_S = 2.0
@@ -112,7 +113,7 @@ class HTTPRangeReader:
         url = self._url
         for _hop in range(MAX_REDIRECTS + 1):
             parts = urlsplit(url)
-            headers = {"Range": f"bytes={start}-{end}", "Accept-Encoding": "identity"}
+            headers = {"Range": f"bytes={start}-{end}", "Accept-Encoding": "identity", "User-Agent": USER_AGENT}
             if cookie and (parts.scheme, parts.hostname) == self._origin:
                 headers["Cookie"] = cookie
             target = parts.path or "/"

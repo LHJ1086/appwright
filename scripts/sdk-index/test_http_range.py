@@ -181,6 +181,24 @@ class Redirects(CookieEnvMixin, unittest.TestCase):
             r.read_range(0, 4)
 
 
+class Headers(CookieEnvMixin, unittest.TestCase):
+    def test_requests_carry_a_user_agent_with_no_contact_address(self):
+        # Apple's CDN answers 401 to a request with no User-Agent, even with a valid cookie.
+        seen = []
+
+        def respond(h):
+            seen.append(h.headers.get("User-Agent"))
+            send_range(h, S.blob("ua", 32))
+
+        served = Served(scripted(respond))
+        self.addCleanup(served.stop)
+        r = H.HTTPRangeReader(f"http://127.0.0.1:{served.port}/x", cookie_env=ENV, sleep=lambda _s: None)
+        self.addCleanup(r.close)
+        r.read_range(0, 8)
+        self.assertEqual(seen, [H.USER_AGENT])
+        self.assertNotIn("@", H.USER_AGENT)
+
+
 class Faults(CookieEnvMixin, unittest.TestCase):
     DATA = S.blob("faults", 200)
 
