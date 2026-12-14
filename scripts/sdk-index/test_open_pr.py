@@ -29,7 +29,8 @@ def index(version="27.3", files=3):
             "chunks": [{"i": 1}], "entries": [{"kind": "file"}] * files + [{"kind": "dir"}] * 2}
 
 
-OK = {"status": "ok", "sdkCompiler": "swiftlang-6.4.2.1.9", "appCompiler": "swiftlang-6.4.2.1.9", "reason": ""}
+OK = {"status": "ok", "sdkCompiler": "swiftlang-6.4.2.1.9", "appCompiler": "swiftlang-6.4.2.1.9", "reason": "",
+      "verifier": "app", "verifierReason": ""}
 
 
 class Fixture(unittest.TestCase):
@@ -75,7 +76,10 @@ class Fixture(unittest.TestCase):
                      env=env if env is not None else {}, out=lambda _t: None, base=base)
 
 
-NEWER = {"status": "newer", "sdkCompiler": "swiftlang-6.5.0.2.4", "appCompiler": "swiftlang-6.4.2.1.9", "reason": ""}
+NEWER = {**OK, "status": "newer", "sdkCompiler": "swiftlang-6.5.0.2.4"}
+NO_KIT = {"verifier": "unavailable", "verifierReason": "asset frontend-kit-x.tar.gz is not in release frontend-x"}
+PASS, FAIL = "VERIFY RESULT: pass\n", "VERIFY RESULT: fail\n"
+BUILT_BY_NEWER = "Built by swiftlang-6.5.0.2.4; the app's compiler is swiftlang-6.4.2.1.9."
 
 
 class ToolchainTests(Fixture):
@@ -110,37 +114,80 @@ class ToolchainTests(Fixture):
         self.assertIn("Verification failed", body)
         self.assertIn("release candidate", body)  # DETECT is an RC
 
-    def test_newer_sdk_compiler_makes_a_titled_draft_even_when_verify_passed(self):
-        title, draft, body = self.title_and_draft(toolchain=NEWER)
-        self.assertTrue(title.endswith("(needs toolchain bump)"))
-        self.assertTrue(draft)
-        self.assertTrue(body.startswith("Built by swiftlang-6.5.0.2.4; the app's compiler is swiftlang-6.4.2.1.9. "
-                                        "Moving to this SDK needs an app release with a rebuilt toolchain."))
-        self.assertIn("runner's Xcode", body)  # why a passing verify doesn't clear it
-
-    def test_equal_or_older_changes_nothing(self):
-        title, draft, body = self.title_and_draft(toolchain={**NEWER, "status": "ok"})
+    # The toolchain decision table: SDK compiler vs the app's, whether the app's own compiler passed verify.
+    def test_row1_same_or_older_and_passing_is_ready(self):
+        title, draft, body = self.title_and_draft(toolchain=OK)
         self.assertNotIn("toolchain bump", title)
         self.assertFalse(draft)
         self.assertNotIn("swiftlang", body)
 
-    def test_unknown_fails_closed_to_a_draft_with_a_warning(self):
-        title, draft, body = self.title_and_draft(toolchain={"status": "unknown", "reason": "no interface"})
+    def test_row2_newer_and_passing_with_the_app_compiler_is_ready_and_says_so(self):
+        title, draft, body = self.title_and_draft(toolchain=NEWER)
+        self.assertNotIn("toolchain bump", title)
+        self.assertFalse(draft)
+        self.assertTrue(body.startswith("Built by swiftlang-6.5.0.2.4; verified with the app's compiler "
+                                        "swiftlang-6.4.2.1.9."))
+
+    def test_row3_newer_and_failing_is_a_draft_titled_needs_toolchain_bump(self):
+        title, draft, body = self.title_and_draft(toolchain=NEWER, verify=FAIL)
+        self.assertTrue(title.endswith("(needs toolchain bump)"))
+        self.assertTrue(draft)
+        self.assertTrue(body.startswith(BUILT_BY_NEWER))
+        self.assertIn("rebuilt toolchain", body)
+        self.assertIn("Verification failed", body)
+
+    def test_row3_same_or_older_and_failing_is_the_plain_verify_failed_draft(self):
+        title, draft, body = self.title_and_draft(toolchain=OK, verify=FAIL)
         self.assertNotIn("toolchain bump", title)
         self.assertTrue(draft)
-        self.assertIn("Could not compare", body)
-        self.assertIn("no interface", body)
+        self.assertIn("Verification failed", body)
+        self.assertNotIn("swiftlang", body)
 
-    def test_a_missing_report_is_treated_as_unknown(self):
+    def test_row4_unknown_fails_closed_to_a_draft_with_a_warning_whatever_verify_says(self):
+        for verify in (PASS, FAIL):
+            title, draft, body = self.title_and_draft(toolchain={**OK, "status": "unknown", "reason": "no interface"},
+                                                      verify=verify)
+            self.assertNotIn("toolchain bump", title)
+            self.assertTrue(draft)
+            self.assertIn("Could not compare", body)
+            self.assertIn("no interface", body)
+
+    def test_a_missing_or_old_format_report_is_treated_as_unknown(self):
         _, draft, body = self.title_and_draft(toolchain=None)
         self.assertTrue(draft)
         self.assertIn("Could not compare", body)
 
+    def test_a_report_without_verifier_counts_as_the_kit_being_unavailable(self):
+        old = {k: v for k, v in OK.items() if k not in ("verifier", "verifierReason")}
+        _, draft, body = self.title_and_draft(toolchain=old)
+        self.assertTrue(draft)
+        self.assertIn("app's compiler was not available", body)
+
+    def test_an_unavailable_kit_with_a_passing_xcode_verify_is_still_a_draft_not_ready(self):
+        title, draft, body = self.title_and_draft(toolchain={**OK, **NO_KIT}, verify=PASS)
+        self.assertNotIn("toolchain bump", title)
+        self.assertTrue(draft)
+        self.assertIn("app's compiler was not available", body)
+        self.assertIn(NO_KIT["verifierReason"], body)
+        self.assertNotIn("Verification passed", body)
+        self.assertNotIn("Verification failed", body)
+
+    def test_an_unavailable_kit_with_a_newer_sdk_is_titled_needs_toolchain_bump(self):
+        title, draft, body = self.title_and_draft(toolchain={**NEWER, **NO_KIT}, verify=PASS)
+        self.assertTrue(title.endswith("(needs toolchain bump)"))
+        self.assertTrue(draft)
+        self.assertTrue(body.startswith(BUILT_BY_NEWER))
+        self.assertIn("app's compiler was not available", body)
+
+    def test_an_unavailable_kit_with_an_unknown_toolchain_keeps_the_unknown_warning(self):
+        _, draft, body = self.title_and_draft(toolchain={**OK, **NO_KIT, "status": "unknown", "reason": "no interface"})
+        self.assertTrue(draft)
+        self.assertIn("Could not compare", body)
+
     def test_a_failed_verify_with_a_newer_compiler_keeps_the_toolchain_text_first(self):
-        _, draft, body = self.title_and_draft(toolchain=NEWER, verify="VERIFY RESULT: fail\n")
+        _, draft, body = self.title_and_draft(toolchain=NEWER, verify=FAIL)
         self.assertTrue(draft)
         self.assertTrue(body.startswith("Built by swiftlang-6.5.0.2.4"))
-        self.assertIn("Verification failed", body)
 
 
 class LogSectionTests(Fixture):

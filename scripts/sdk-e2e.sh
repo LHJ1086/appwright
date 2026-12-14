@@ -11,6 +11,9 @@
 #         $COOKIE_ENV (default APPLE_DOWNLOAD_COOKIE), so run it under scripts/sdk-index/with-apple-cookie
 #   OUT   env: install dir (default: a fresh temp dir, deleted afterwards unless KEEP=1)
 #   PROFILE env: device (default: the iPhone's 2 runs at once, 8 MB requests) or mac (4 runs, one request each)
+#   FRONTEND_KIT env: the unpacked frontend kit (fetch_frontend_kit.sh); the samples then compile with the app's own
+#         swift-frontend, resource dir and macro plugins. Without it (or with FRONTEND_KIT_ERROR=<why>) they compile with
+#         Xcode's frontend and the toolchain report says the app's compiler was unavailable, which open_pr fails closed on
 #   TOOLCHAIN_REPORT env: with SLICE=-, write toolchain_check.py's JSON (SDK compiler vs the app's) to this path
 #   CONCURRENCY, WINDOW_MB env: override the profile's settings
 # Builds, compiles and sample runs get a scrubbed environment (no OP_SERVICE_ACCOUNT_TOKEN, GH_TOKEN, NOTIFY_GH_TOKEN
@@ -86,24 +89,35 @@ else
   fi
 fi
 
-# Compile the samples against the installed SDK. Toolchain: Xcode's own swift-frontend and linker (the
-# vendored on-device toolchain's host build isn't used here, so a toolchain-vs-SDK mismatch shows only as
-# far as Xcode's frontend can tell; the PR notes this gap).
+# Compile the samples against the installed SDK. Swift compiler: the app's own (frontend kit) when there is one;
+# the linker is always Xcode's. Without a kit the compile falls back to Xcode's frontend so the log still shows
+# what breaks, but the toolchain report records "unavailable" and the PR is a draft.
 if [ "$SLICE" = - ]; then
   SDK_VERSION="$(python3 -I "$REPO/scripts/sdk-index/pins.py" read iphoneos sdkVersion)"
-  echo "== compile samples against $INSTALLED (Xcode $(xcrun -f swift-frontend 2>/dev/null | sed 's|.*/Xcode[^/]*/|Xcode/|'))"
+  KIT_ENV=(); VERIFIER=unavailable; KIT_REASON="${FRONTEND_KIT_ERROR:-no frontend kit was given to verify}"
+  if [ -n "${FRONTEND_KIT:-}" ] && [ -x "$FRONTEND_KIT/bin/swift-frontend" ] && [ -d "$FRONTEND_KIT/resource-dir" ]; then
+    VERIFIER=app; KIT_REASON=""
+    # dryrun.sh adds Xcode's plugin path for the macros sample unless PLUGIN_PATH_SET; the kit's plugins replace it.
+    KIT_ENV=(FRONTEND="$FRONTEND_KIT/bin/swift-frontend" RESDIR="$FRONTEND_KIT/resource-dir"
+             CLANG_RT="$FRONTEND_KIT/resource-dir/libclang_rt.ios.a" PLUGIN_PATH_SET=1
+             EXTRA_FE="-plugin-path $FRONTEND_KIT/lib/swift/host/plugins")
+    echo "== compile samples against $INSTALLED (the app's compiler: $("$FRONTEND_KIT/bin/swift-frontend" -version 2>&1 | head -1))"
+  else
+    echo "== compile samples against $INSTALLED (the app's compiler is unavailable: $KIT_REASON; Xcode $(xcrun -f swift-frontend 2>/dev/null | sed 's|.*/Xcode[^/]*/|Xcode/|') instead)"
+  fi
   for sample in app macros; do
-    if "${NO_SECRETS[@]}" SDKDIR="$INSTALLED" SDK_VER="$SDK_VERSION" "$REPO/scripts/dryrun.sh" ios "$sample" "$OUT/compile-$sample" cold > "$OUT/compile-$sample.log" 2>&1; then
+    if "${NO_SECRETS[@]}" ${KIT_ENV[@]+"${KIT_ENV[@]}"} SDKDIR="$INSTALLED" SDK_VER="$SDK_VERSION" "$REPO/scripts/dryrun.sh" ios "$sample" "$OUT/compile-$sample" cold > "$OUT/compile-$sample.log" 2>&1; then
       echo "compile $sample: ok"
     else
       # The compiler's error lines (and their notes) first, then a tail without the `time -l` stats; the full log stays in $OUT.
       echo "compile $sample: FAIL"; python3 -I "$REPO/scripts/sdk-index/diagnostics.py" "$OUT/compile-$sample.log"; DIFF=1
     fi
   done
-  # Which compiler wrote the SDK's swiftinterfaces vs the app's pinned one (the compiles above use Xcode's frontend).
+  # Which compiler wrote the SDK's swiftinterfaces vs the app's pinned one, and which compiler the compiles above used.
   if [ -n "${TOOLCHAIN_REPORT:-}" ]; then
     python3 -I "$REPO/scripts/sdk-index/toolchain_check.py" --sdk-dir "$INSTALLED" \
-      --build-args "$REPO/host/EditRunKit/Sources/EditRunKit/BuildArgs.swift" --out "$TOOLCHAIN_REPORT" || echo "toolchain check failed"
+      --build-args "$REPO/host/EditRunKit/Sources/EditRunKit/BuildArgs.swift" --out "$TOOLCHAIN_REPORT" \
+      --verifier "$VERIFIER" --verifier-reason "$KIT_REASON" || echo "toolchain check failed"
   fi
   GUEST_TESTS="$REPO/scripts/sim-guest-tests.sh"
   if [ -x "$GUEST_TESTS" ]; then
