@@ -19,6 +19,7 @@ require 'net/http'
 require 'open3'
 require 'uri'
 require 'yaml'
+require_relative 'fastlane_checkout'
 
 module AppleCookie
   LIST_DOWNLOADS = 'https://developer.apple.com/services-account/QH65B2/downloadws/listDownloads.action'
@@ -33,7 +34,6 @@ module AppleCookie
   SELF_ENV = 'WITH_APPLE_COOKIE_SELF'
   REQUEST_TIMEOUT = 30
   USER_AGENT = 'Appwright-sdk-index'
-  DEFAULT_FASTLANE_PATH = '~/.leo/agents/blackpaw-fastlane'
 
   class Error < StandardError; end
   class SessionError < Error; end
@@ -129,8 +129,15 @@ module AppleCookie
     exec(delta, *argv)
   end
 
+  # The pinned clone, re-checked right before its code runs.
+  def self.verified_fastlane_path
+    FastlaneCheckout.verify!(FastlaneCheckout.settings(ENV.to_h))
+  rescue FastlaneCheckout::Error => e
+    raise MintFailed, e.message
+  end
+
   def self.refresh_session
-    fastlane = File.expand_path(ENV.fetch('BLACKPAW_FASTLANE_PATH', DEFAULT_FASTLANE_PATH))
+    fastlane = verified_fastlane_path
     ok = system({ 'BUNDLE_GEMFILE' => File.join(fastlane, 'Gemfile') }, 'bundle', 'exec', 'fastlane', 'ios',
                 'refresh_session', chdir: fastlane, out: $stderr)
     raise MintFailed, 'refresh_session failed' unless ok
