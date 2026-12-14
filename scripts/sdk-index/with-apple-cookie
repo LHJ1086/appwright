@@ -24,9 +24,10 @@
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 [ $# -gt 0 ] || { echo "usage: with-apple-cookie <command> [args…]" >&2; exit 2; }
-# Dionysus keeps its Ruby in rbenv; CI VMs have none. In CI, BUNDLE_PATH/BUNDLE_FROZEN come from fastlane_fetch.sh
-# (via $GITHUB_ENV) and are inherited here, so `bundle exec` uses the same gems the install step put in place.
-[ ! -d "$HOME/.rbenv/shims" ] || export PATH="$HOME/.rbenv/shims:$PATH"
+# Locally (Dionysus) Ruby lives in rbenv. In CI, setup-ruby.sh already put the job's Ruby first on PATH and
+# BUNDLE_PATH/BUNDLE_FROZEN come from fastlane_fetch.sh (via $GITHUB_ENV); the Ghast image also ships an rbenv
+# Ruby 4.x whose shims must not win there, or `bundle exec` can't see the gems the install step put in place.
+if [ "${GITHUB_ACTIONS:-}" != "true" ] && [ -d "$HOME/.rbenv/shims" ]; then export PATH="$HOME/.rbenv/shims:$PATH"; fi
 export FASTLANE_SKIP_UPDATE_CHECK=1
 
 if [ -z "${WITH_APPLE_COOKIE_INNER:-}" ]; then
