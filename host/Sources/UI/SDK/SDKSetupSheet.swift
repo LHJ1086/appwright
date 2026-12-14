@@ -9,10 +9,10 @@ struct SDKSetupSheet: View {
 
     var body: some View {
         NavigationStack {
-            IOSSDKView()
+            SDKVersionView(version: library.defaultVersion, ownsPrompts: true)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
-                        if case .installed = library.currentModel.phase { Button("Done") { dismiss() } } else { Button("Not now") { dismiss() } }
+                        if library.defaultEntry?.model.isInstalled == true { Button("Done") { dismiss() } } else { Button("Not now") { dismiss() } }
                     }
                 }
         }
@@ -47,9 +47,15 @@ struct SDKMissingNotice: View {
 }
 
 extension SDKLibrary {
-    /// The model of the default version, for screens that still show one SDK.
-    // TODO(multi-sdk C): replace with the per-version list.
-    var currentModel: SDKSetupModel { (defaultEntry ?? entries[0]).model }
+    /// The Settings row's status: the installed SDK, how many are installed, or what the default one is doing.
+    var rowStatus: RowStatus {
+        let installed = installedVersions
+        switch installed.count {
+        case 0: return defaultEntry?.model.rowStatus ?? RowStatus(text: "Not installed", tone: .warning, symbol: "exclamationmark.triangle.fill")
+        case 1: return RowStatus(text: "iOS \(installed[0])")
+        default: return RowStatus(text: "\(installed.count) installed")
+        }
+    }
 }
 
 extension SDKSetupModel {

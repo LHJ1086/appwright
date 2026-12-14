@@ -40,6 +40,8 @@ public final class SDKLibrary {
     private var storedDefault: String?
     /// The version whose download is waiting for the sign-in sheet.
     private var pendingDownload: String?
+    /// The version the sign-in sheet is for.
+    public var signInVersion: String? { pendingDownload }
     /// The toolchain lock is held (reported by `buildRunningChanged`).
     private var isToolchainHeld = false
 

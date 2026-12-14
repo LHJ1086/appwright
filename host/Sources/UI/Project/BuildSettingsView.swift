@@ -7,11 +7,13 @@ import SwiftUI
 struct BuildSettingsView: View {
     let store: ProjectStore
     let projectID: UUID
-    /// "27.2 (this iPhone)": the resolved minimum iOS and where it comes from.
+    /// "27.2 (this iPhone)": the resolved minimum iOS and where it comes from, for the project's SDK when the
+    /// screen opened. The row recomputes it as the SDK changes, keeping the platform this label names.
     let minimumOSLabel: String
     /// The agent is working: it was told the settings when it started, so they stay put until it finishes.
     let isLocked: Bool
 
+    @Environment(SDKLibrary.self) private var sdk
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var settings: BuildSettings
@@ -34,6 +36,7 @@ struct BuildSettingsView: View {
             ScrollViewReader { proxy in
                 Form {
                     if isLocked { lockedSection }
+                    sdkSection
                     minimumOSSection
                     languageModeSection
                     concurrencySection
@@ -72,12 +75,56 @@ struct BuildSettingsView: View {
         }
     }
 
+    private var sdkSection: some View {
+        let options = SDKChoices.options(projectVersion: settings.sdkVersion, installed: sdk.installedVersions,
+                                         catalog: SDKCatalog.Catalog(pins: sdk.entries.map(\.pin)))
+        let current = options.first { $0.version == settings.sdkVersion }
+        return Section {
+            Picker("iOS SDK", selection: Binding(get: { settings.sdkVersion }, set: chooseSDK)) {
+                ForEach(options) { option in
+                    if option.isInstalled {
+                        Text("iOS \(option.version)").tag(option.version)
+                    } else {
+                        Label("iOS \(option.version)", systemImage: "arrow.down.circle").tag(option.version)
+                    }
+                }
+            }
+        } footer: {
+            Text(sdkFooter(current))
+        }
+    }
+
+    private func sdkFooter(_ current: SDKChoices.Option?) -> String {
+        guard let current, !current.isInstalled else { return "The SDK your app is built with. Versions marked with an arrow download when you choose them." }
+        guard current.isCataloged else { return "This version of Appwright can't download iOS \(current.version). Choose another SDK to build." }
+        return "iOS \(current.version) isn't installed. Building asks to download it, or download it in Settings."
+    }
+
+    /// Writes the choice into the project; a version that isn't installed starts downloading at once.
+    private func chooseSDK(_ version: String) {
+        guard version != settings.sdkVersion else { return }
+        do {
+            let updated = settings.withSDKVersion(version)
+            try store.setBuildSettings(projectID, updated)
+            settings = updated
+        } catch {
+            saveError = error.localizedDescription
+            return
+        }
+        if !sdk.isInstalled(version), sdk.entry(version) != nil { sdk.download(version) }
+    }
+
     private var minimumOSSection: some View {
         Section {
-            LabeledContent("Minimum iOS", value: minimumOSLabel)
+            LabeledContent("Minimum iOS", value: resolvedMinimumOS)
         } footer: {
-            Text("Your app can use any API up to this version without an availability check.")
+            Text("Your app can use any API up to this version without an availability check. It follows the iPhone, or the SDK when that is older.")
         }
+    }
+
+    private var resolvedMinimumOS: String {
+        GuestTarget.resolve(platform: minimumOSLabel.hasSuffix("(Simulator)") ? .simulator : .device,
+                            deviceOS: ProcessInfo.processInfo.operatingSystemVersion, sdkVersion: settings.sdkVersion).label
     }
 
     private var languageModeSection: some View {

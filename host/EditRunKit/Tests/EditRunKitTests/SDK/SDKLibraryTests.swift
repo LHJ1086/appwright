@@ -91,6 +91,7 @@ import Testing
 
         library.download("99.0")
         #expect(library.isSigningIn)
+        #expect(library.signInVersion == "99.0", "the sheet opens Apple's page for the version that asked")
         #expect(await transport.calls == 0, "nothing downloads before the sign-in finishes")
 
         library.signedIn(cookie)
