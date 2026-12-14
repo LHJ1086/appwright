@@ -160,22 +160,125 @@ class FromIndexTests(unittest.TestCase):
         row = next(e for e in index["entries"] if e["path"] == rel)
         self.assertEqual((row["sha256"], row["size"]), (sha(new), len(new)))
 
+    def prev_paths(self):
+        """The previous SDK's listing: everything the sample archive has now (this release adds nothing)."""
+        return set(B.sdk_paths(B.scan_xip(X.BytesReader(self.xip.data))))
+
+    def additions(self, entries=None, plan=None, prev_paths=None):
+        xip = self.xip if entries is None else S.build_xip(entries, chunk_bytes=900)
+        scan = B.scan_xip(X.BytesReader(xip.data))
+        return B.plan_additions(scan, plan if plan is not None else B.plan_from_index(self.prev)[0],
+                                self.prev_paths() if prev_paths is None else prev_paths)
+
+    def test_an_unindexed_file_that_already_existed_is_not_added(self):
+        self.assertEqual(self.additions(), [])  # usr/lib/unneeded.dylib sits in an indexed dir but is old
+        self.assertEqual(self.additions(prev_paths=self.prev_paths() - {"usr/lib/unneeded.dylib"}),
+                         [("usr/lib/unneeded.dylib", "file", None)])
+
+    def test_the_listing_is_sorted_root_relative_files_and_symlinks_only(self):
+        listing = B.sdk_paths(B.scan_xip(X.BytesReader(self.xip.data)))
+        self.assertEqual(listing, sorted(listing))
+        self.assertIn("usr/lib/swift/shims/a.h", listing)
+        self.assertIn("usr/lib/swiftlink", listing)  # a symlink
+        self.assertNotIn("usr/lib/swift", listing)  # a dir
+        self.assertFalse(any(p.startswith(("/", "Xcode.app")) for p in listing))
+
+    def test_listing_round_trips_and_a_missing_one_fails_clearly(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            f = Path(tmp) / "iphoneos-1.0-paths.txt"
+            B.write_paths_listing(f, ["b", "a/c"])
+            self.assertEqual(f.read_text(), "a/c\nb\n")
+            self.assertEqual(B.read_paths_listing(f), {"a/c", "b"})
+            with self.assertRaisesRegex(B.IndexError_, "paths listing.*iphoneos-0.9-paths.txt"):
+                B.read_paths_listing(Path(tmp) / "iphoneos-0.9-paths.txt")
+
+    def test_committed_27_2_listing_covers_every_indexed_path(self):
+        here = Path(__file__).resolve().parent
+        listing = B.read_paths_listing(here / "iphoneos-27.2-paths.txt")
+        committed = json.loads((here / "iphoneos-27.2.json").read_text())
+        root = committed["sdkPrefix"] + "/"
+        # The listing is archive-form (symlinks stay symlinks). An index path that was resolved through a
+        # symlinked dir has its real archive path in `src`; one resolved into another SDK has none to check.
+        wanted = {(e.get("src", "")[len(root):] if e.get("src", "").startswith(root) else e["path"])
+                  for e in committed["entries"] if e["kind"] in ("file", "symlink") and ("src" not in e or e["src"].startswith(root))}
+        self.assertGreater(len(wanted), 2000)
+        self.assertEqual(sorted(wanted - listing), [])
+        self.assertGreater(len(listing), 8000)
+
+    def test_a_new_file_beside_indexed_files_is_added_and_a_nested_new_dir_is_not(self):
+        r = f"./{S.ROOT}"
+        extra = [(f"{r}/usr/lib/swift/New.h", S.REG, S.blob("new", 100)),  # parent holds an indexed file
+                 (f"{r}/usr/lib/swiftnew/deep/x.h", S.REG, S.blob("x", 50)),  # no indexed parent
+                 (f"{r}/System/Library/Frameworks/Big.framework/Headers/Added.h", S.REG, S.blob("a", 60)),
+                 (f"{r}/usr/lib/newlink", S.LNK, b"swift")]
+        entries = self.entries[:-1] + extra + self.entries[-1:]
+        added = {rel: (k, t) for rel, k, t in self.additions(entries)}
+        self.assertEqual(added["usr/lib/swift/New.h"], ("file", None))
+        self.assertEqual(added["System/Library/Frameworks/Big.framework/Headers/Added.h"], ("file", None))
+        self.assertEqual(added["usr/lib/newlink"], ("symlink", "swift"))
+        self.assertNotIn("usr/lib/swiftnew/deep/x.h", added)
+        self.assertNotIn("usr/lib/swift/Foo.swiftmodule", added)  # already indexed
+        self.assertNotIn("System/Library/Frameworks/Unused.framework/Unused", added)
+
+    def test_a_new_file_in_a_symlinked_indexed_dir_is_added_under_the_indexed_path_with_its_real_src(self):
+        r, fw = f"./{S.ROOT}", "System/Library/Frameworks/Sym.framework"
+        real = "System/Cryptexes/OS/System/Library/Frameworks/Sym.framework"
+        entries = self.entries[:-1] + [
+            (f"{r}/{fw}", S.LNK, b"../../../" + real.encode()),
+            (f"{r}/{real}/Headers/Old.h", S.REG, S.blob("old", 80)),
+            (f"{r}/{real}/Headers/New.h", S.REG, S.blob("new", 90)),
+            (f"{r}/{real}/Other/Nested.h", S.REG, S.blob("n", 40)),  # real dir with no indexed alias
+        ] + self.entries[-1:]
+        plan = [(f"{fw}/Headers/Old.h", "file", None)]
+        prev = {f"{real}/Headers/Old.h"}  # newness is judged by the archive path
+        xip = S.build_xip(entries, chunk_bytes=900)
+        scan = B.scan_xip(X.BytesReader(xip.data))
+        added = B.plan_additions(scan, plan, prev)
+        self.assertEqual(added, [(f"{fw}/Headers/New.h", "file", None)])
+        index, _ = B.build_component(scan, X.BytesReader(xip.data), URL, plan + added, B.Expected.unchecked())
+        row = next(e for e in index["entries"] if e["path"] == f"{fw}/Headers/New.h")
+        self.assertEqual(row["src"], f"{S.ROOT}/{real}/Headers/New.h")
+
+    def test_additions_are_sorted_and_stable(self):
+        a = self.additions()
+        self.assertEqual([x[0] for x in a], sorted(x[0] for x in a))
+        self.assertEqual(a, self.additions())
+
+    def test_a_previous_index_with_no_files_gains_nothing(self):
+        self.assertEqual(self.additions(plan=[("usr", "dir", None)]), [])
+
+    def test_the_report_counts_added_files_and_their_installed_bytes(self):
+        scan = B.scan_xip(X.BytesReader(self.xip.data))
+        plan, expected = B.plan_from_index(self.prev)
+        extra = B.plan_additions(scan, plan, self.prev_paths() - {"usr/lib/unneeded.dylib"})
+        self.assertTrue(extra)
+        index, report = B.build_component(scan, X.BytesReader(self.xip.data), URL, plan + extra, expected)
+        report = B.with_additions(report, index, extra)
+        self.assertEqual(list(report.added), [r for r, _, _ in extra])
+        want = sum(e["size"] for e in index["entries"] if e["kind"] == "file" and e["path"] in set(report.added))
+        self.assertEqual(report.added_bytes, want)
+        self.assertGreater(want, 0)
+
     def test_cli_writes_the_index_and_a_paths_only_report(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
             (tmp / "x.xip").write_bytes(self.xip.data)
             (tmp / "prev.json").write_bytes(self.prev_bytes)
+            B.write_paths_listing(tmp / "prev-paths.txt", self.prev_paths())
             argv = ["--xip", str(tmp / "x.xip"), "--url", URL, "--from-index", str(tmp / "prev.json"),
+                    "--prev-paths", str(tmp / "prev-paths.txt"), "--paths-out", str(tmp / "new-paths.txt"),
                     "--out", str(tmp / "out.json"), "--report", str(tmp / "report.json")]
             with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()) as out:
                 self.assertEqual(B.main(argv), 0)
             self.assertEqual((tmp / "out.json").read_bytes(), self.prev_bytes)
-            self.assertEqual(json.loads((tmp / "report.json").read_text()), {"missing": [], "changed": []})
+            self.assertEqual(json.loads((tmp / "report.json").read_text()),
+                             {"missing": [], "changed": [], "added": [], "addedBytes": 0})
+            self.assertEqual(B.read_paths_listing(tmp / "new-paths.txt"), self.prev_paths())
             self.assertEqual(out.getvalue().strip(), sha(self.prev_bytes))
 
     def test_cli_needs_exactly_one_of_slice_dir_and_from_index(self):
         base = ["--xip", "x", "--url", URL, "--out", "o"]
-        for extra in ([], ["--slice-dir", "s", "--from-index", "i"]):
+        for extra in ([], ["--slice-dir", "s", "--from-index", "i"], ["--from-index", "i"]):  # last: no --prev-paths
             with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                 B.main(base + extra)
 

@@ -3,7 +3,7 @@
 # with-apple-cookie, so APPLE_DOWNLOAD_COOKIE is set; nothing else here may see the job's tokens.
 #
 # usage: build_verify.sh <work-dir> <base-ref>
-# Reads <work>/detect.json; writes <work>/out/iphoneos-<ver>[-testing].json, report.json and verify.log.
+# Reads <work>/detect.json; writes <work>/out/iphoneos-<ver>[-testing].json, iphoneos-<ver>-paths.txt, report.json and verify.log.
 # Exits non-zero only when the build fails (auth, unreachable .xip, changed archive format). A failed verification
 # is not an error here: verify.log lacks `VERIFY RESULT: pass` and open_pr makes a draft.
 set -euo pipefail
@@ -21,7 +21,7 @@ trap 'git -C "$REPO" worktree remove --force "$VERIFY_WT" 2>/dev/null || true' E
 
 echo "== build indexes from $URL"
 PREV="$HERE/$(python3 -I "$HERE/pins.py" read iphoneos resourceName).json"
-"${NO_TOKENS[@]}" python3 -I "$HERE/build_all.py" --xip "$URL" --url "$URL" --from-index "$PREV" --out-dir "$OUT" \
+"${NO_TOKENS[@]}" python3 -I "$HERE/build_all.py" --xip "$URL" --url "$URL" --from-index "$PREV" --prev-paths "${PREV%.json}-paths.txt" --out-dir "$OUT" \
   --report "$WORK/report.json" > "$WORK/build.json"
 SDK_JSON="$OUT/iphoneos-$SDK_VERSION.json"; TESTING_JSON="$OUT/iphoneos-$SDK_VERSION-testing.json"
 SDK_SHA="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["sdkSha256"])' "$WORK/build.json")"

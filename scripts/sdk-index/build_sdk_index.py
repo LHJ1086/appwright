@@ -2,7 +2,7 @@
 """Build the SDK index (format 1) for one Xcode .xip: where each slice file sits in the archive.
 
 usage: build_sdk_index.py --xip <local .xip or https URL> --url <download url> --out <json>
-           [--component sdk|testing] (--slice-dir <dir> | --from-index <previous index json>) [--report <json>] [--workers 8]
+           [--component sdk|testing] (--slice-dir <dir> | --from-index <previous index json>) [--prev-paths <txt> [--paths-out <txt>] --report <json>] [--workers 8]
 
 The slice dir defines the entry set: every file, dir and symlink under it (lstat, so
 the slice's own symlinks stay symlinks). Each file is found in the archive by walking
@@ -13,7 +13,9 @@ sha256 is printed and is what the app pins. See docs/sdk-index-format.md.
 
 --from-index takes the entry set from a previous index instead (the next Xcode release has no
 slice yet). There is no reference copy then, so a file the new archive lacks is left out and a
-file whose hash differs is kept; both are listed (paths only) in --report.
+file whose hash differs is kept; both are listed (paths only) in --report. The SDK entry set also gains additions: files and symlinks
+the new archive has under the SDK root that the previous release's paths listing (--prev-paths) lacks, when
+their parent directory already holds an indexed file (a file in a brand-new directory is not added). They are listed in --report as "added".
 
 --component testing builds the second index, for Swift Testing: the files under
 iPhoneOS.platform/Developer that components.TESTING_GLOBS select. Its sdkPrefix is that
@@ -34,7 +36,7 @@ import re
 import sys
 import unicodedata
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Callable, Iterator, Optional
 
@@ -253,6 +255,8 @@ class Report:
     """Paths only, never content. Index mode fills these instead of raising."""
     missing: tuple[str, ...] = ()  # planned files the archive no longer has
     changed: tuple[str, ...] = ()  # files whose sha256 differs from the reference
+    added: tuple[str, ...] = ()  # new files/symlinks the entry set gained (SDK, --from-index only)
+    added_bytes: int = 0  # installed bytes of the added files
 
 
 @dataclass(frozen=True)
@@ -282,7 +286,77 @@ def plan_from_index(prev: dict) -> tuple[Plan, Expected]:
         plan.append((e["path"], e["kind"], e.get("target")))
         if e["kind"] == "file":
             digests[e["path"]] = e["sha256"]
-    return plan, Expected(digests.__getitem__, False)
+    return plan, Expected(digests.get, False)
+
+
+def sdk_entries(scan: "Scan") -> dict[str, X.Entry]:
+    """Regular files and symlinks under the SDK root, keyed by root-relative path (the index's path form)."""
+    start = len(scan.prefix) + 1
+    return {name[start:]: e for name, e in scan.entries.items()
+            if name.startswith(scan.prefix + "/") and e.kind in (X.S_IFREG, X.S_IFLNK)}
+
+
+def sdk_paths(scan: "Scan") -> list[str]:
+    """The paths listing of this release: every SDK-root file and symlink path, sorted."""
+    return sorted(sdk_entries(scan))
+
+
+def write_paths_listing(path: Path, paths) -> None:
+    Path(path).write_text("".join(f"{p}\n" for p in sorted(paths)))
+
+
+def read_paths_listing(path: Path) -> set[str]:
+    try:
+        text = Path(path).read_text()
+    except FileNotFoundError:
+        raise IndexError_(f"paths listing not found: {path} (each release commits its own "
+                          "iphoneos-<version>-paths.txt; additions can't be judged without the previous one)")
+    return {line for line in text.split("\n") if line}
+
+
+def plan_additions(scan: "Scan", plan: Plan, prev_paths: set[str]) -> Plan:
+    """Files and symlinks under the SDK root that the previous SDK did not have (`prev_paths`, judged by
+    archive path), that the previous index lacks, and whose directory already holds an indexed file or
+    symlink. A directory counts through the archive's symlinks: a new file in the real dir behind an indexed
+    symlinked dir (WebKit.framework -> System/Cryptexes/...) is added under the indexed path, and the build
+    resolves its `src` back to the real archive path. A file in a brand-new directory is not added. Sorted."""
+    have = {rel for rel, _, _ in plan}
+    indexed_dirs = {posixpath.dirname(rel) for rel, kind, _ in plan if kind in ("file", "symlink")}
+    start, aliases = len(scan.prefix) + 1, {}  # real dir (root-relative) -> indexed dirs that resolve to it
+    for d in sorted(indexed_dirs):
+        real = X.resolve_path(f"{scan.prefix}/{d}" if d else scan.prefix, scan.entries)
+        if real is not None and real.startswith(scan.prefix):
+            aliases.setdefault(real[start:], []).append(d)
+    added = {}
+    for archive_rel, e in sdk_entries(scan).items():
+        if archive_rel in prev_paths:
+            continue
+        base, parent = posixpath.basename(archive_rel), posixpath.dirname(archive_rel)
+        for d in aliases.get(parent, ()):
+            rel = f"{d}/{base}" if d else base
+            if rel in have or rel in added or (e.kind == X.S_IFLNK and d != parent):
+                continue  # a symlink's relative target would not mean the same from the alias
+            try:
+                check_rel_path(rel)
+            except IndexError_:
+                continue  # a path the app could not install anyway
+            added[rel] = (rel, "file", None) if e.kind == X.S_IFREG else (rel, "symlink", e.link)
+    return sorted(added.values())
+
+
+def with_additions(report: Report, index: dict, added: Plan) -> Report:
+    names = {rel for rel, _, _ in added}
+    size = sum(e["size"] for e in index["entries"] if e["kind"] == "file" and e["path"] in names)
+    return replace(report, added=tuple(sorted(names)), added_bytes=size)
+
+
+def build_sdk_from_index(scan: Scan, reader: X.RangeReader, url: str, prev: dict, prev_paths: set[str],
+                         log: Callable[[str], None] = lambda _m: None) -> tuple[dict, Report]:
+    """The SDK index for a new archive: the previous index's entry set plus the archive's additions."""
+    plan, expected = plan_from_index(prev)
+    extra = plan_additions(scan, plan, prev_paths)
+    index, report = build_component(scan, reader, url, plan + extra, expected, log=log)
+    return index, with_additions(report, index, extra)
 
 
 def scan_xip(reader: X.RangeReader, workers: int = 1, log: Callable[[str], None] = lambda _m: None) -> Scan:
@@ -394,12 +468,16 @@ def main(argv=None) -> int:
     src = ap.add_mutually_exclusive_group()
     src.add_argument("--slice-dir")
     src.add_argument("--from-index", help="previous index JSON: reuse its entry set instead of a slice")
+    ap.add_argument("--prev-paths", help="the previous release's iphoneos-<v>-paths.txt (needed with --from-index)")
+    ap.add_argument("--paths-out", help="write this archive's paths listing (iphoneos-<v>-paths.txt) here")
     ap.add_argument("--report", help="write {missing, changed} paths (JSON); never content")
     ap.add_argument("--out", required=True)
     ap.add_argument("--workers", type=int, default=8)
     args = ap.parse_args(argv)
     if args.component == "sdk" and not (args.slice_dir or args.from_index):
         ap.error("--component sdk needs --slice-dir or --from-index")
+    if args.from_index and not args.prev_paths:
+        ap.error("--from-index needs --prev-paths (the previous release's paths listing)")
     if args.component == "testing" and (args.slice_dir or args.from_index):
         ap.error("--component testing selects its files by glob; drop --slice-dir/--from-index")
 
@@ -416,22 +494,30 @@ def main(argv=None) -> int:
                 slice_dir = Path(args.slice_dir)
                 plan, expected = walk_slice(slice_dir, DEFAULT_EXCLUDE), Expected.from_slice(slice_dir)
             else:
-                plan, expected = plan_from_index(json.loads(Path(args.from_index).read_text()))
-            index, report = build_component(scan, reader, args.url, plan, expected, log=log)
+                plan = expected = None
+            if args.from_index:
+                index, report = build_sdk_from_index(scan, reader, args.url,
+                                                     json.loads(Path(args.from_index).read_text()),
+                                                     read_paths_listing(Path(args.prev_paths)), log)
+            else:
+                index, report = build_component(scan, reader, args.url, plan, expected, log=log)
     except (IndexError_, X.FormatError, H.AuthError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
     finally:
         reader.close()
+    if args.paths_out:
+        write_paths_listing(Path(args.paths_out), sdk_paths(scan))
     data = canonical_bytes(index)
     Path(args.out).write_bytes(data)
     if args.report:
-        Path(args.report).write_text(json.dumps({"missing": list(report.missing), "changed": list(report.changed)},
+        Path(args.report).write_text(json.dumps({"missing": list(report.missing), "changed": list(report.changed),
+                                                 "added": list(report.added), "addedBytes": report.added_bytes},
                                                 indent=1) + "\n")
     t = index["totals"]
     log(f"  entries={len(index['entries'])} files={t['files']} chunks={len(index['chunks'])} "
         f"download={t['downloadBytes']} installed={t['installedBytes']} bytes={len(data)} "
-        f"missing={len(report.missing)} changed={len(report.changed)}")
+        f"missing={len(report.missing)} changed={len(report.changed)} added={len(report.added)}")
     print(hashlib.sha256(data).hexdigest())
     return 0
 

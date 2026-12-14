@@ -59,8 +59,10 @@ class Regression272(unittest.TestCase):
         cls.reader = H.open_reader(url if SPEC == "committed" else SPEC)
         cls.addClassCleanup(cls.reader.close)
         scan = B.scan_xip(cls.reader, WORKERS, log)
-        plan, expected = B.plan_from_index(cls.committed)
-        cls.sdk, cls.report = B.build_component(scan, cls.reader, url, plan, expected, log=log)
+        cls.listing = (HERE / "iphoneos-27.2-paths.txt").read_text()
+        cls.scan_paths = B.sdk_paths(scan)
+        cls.sdk, cls.report = B.build_sdk_from_index(scan, cls.reader, url, cls.committed,
+                                                     B.read_paths_listing(HERE / "iphoneos-27.2-paths.txt"), log)
         cls.testing, _ = B.build_testing_index(scan, cls.reader, url, log)
         cls.testing_bytes = B.canonical_bytes(cls.testing)
         log(f"  testing index sha256 {hashlib.sha256(cls.testing_bytes).hexdigest()}")
@@ -72,6 +74,12 @@ class Regression272(unittest.TestCase):
     def test_sdk_index_reproduces_the_committed_file_byte_for_byte(self):
         self.assertEqual((self.report.missing, self.report.changed), ((), ()))
         self.assertEqual(B.canonical_bytes(self.sdk), self.committed_bytes)
+
+    def test_27_2_against_its_own_listing_adds_nothing(self):
+        self.assertEqual((self.report.added, self.report.added_bytes), ((), 0))
+
+    def test_the_committed_listing_equals_the_archive_scan(self):
+        self.assertEqual("".join(f"{p}\n" for p in self.scan_paths), self.listing)
 
     def test_sdk_index_matches_the_catalog_pin(self):
         pin = P.read_pins()["iphoneos"]

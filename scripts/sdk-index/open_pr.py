@@ -39,6 +39,9 @@ CATALOG_PATH = "host/EditRunKit/Sources/EditRunKit/SDK/Index/SDKCatalog.swift"
 INDEX_DIR = "scripts/sdk-index"
 TEMPLATE = Path(__file__).resolve().parent / "pr_body.md.tmpl"
 MAX_PATHS_SHOWN = 200
+MAX_ADDED_SHOWN = 50
+LARGE_ADDITION_FILES = 500
+LARGE_ADDITION_BYTES = 20 * 1024 * 1024
 LOG_TAIL_LINES = 60
 MAX_LOG_TAIL_CHARS = 6000
 VERIFY_RE = re.compile(r"^VERIFY RESULT: (pass|fail)\s*$", re.MULTILINE)
@@ -79,11 +82,11 @@ def _plain(text: str) -> str:
     return CONTROL_RE.sub(" ", text).replace("`", "'")
 
 
-def _paths_block(paths) -> str:
+def _paths_block(paths, limit: int = MAX_PATHS_SHOWN) -> str:
     paths = list(paths)
     if not paths:
         return ""
-    shown = [_plain(p) for p in paths[:MAX_PATHS_SHOWN]]
+    shown = [_plain(p) for p in paths[:limit]]
     more = len(paths) - len(shown)
     tail = f"\n… and {more:,} more" if more > 0 else ""
     return "```\n" + "\n".join(shown) + tail + "\n```"
@@ -113,6 +116,21 @@ def _log_tail(log_text: str) -> str:
 
 
 UNKNOWN_TOOLCHAIN = {"status": "unknown", "reason": "no toolchain check result"}
+
+
+def large_addition(report: Mapping) -> bool:
+    """More new SDK files than a person should merge unread: draft it so someone looks."""
+    return (len(report.get("added", [])) > LARGE_ADDITION_FILES
+            or report.get("addedBytes", 0) > LARGE_ADDITION_BYTES)
+
+
+def large_addition_note(report: Mapping) -> str:
+    if not large_addition(report):
+        return ""
+    return (f"**Large SDK addition. This PR is a draft.** The new SDK has {len(report['added']):,} files "
+            f"({report.get('addedBytes', 0):,} bytes) the previous index lacks; the limit is "
+            f"{LARGE_ADDITION_FILES} files or {LARGE_ADDITION_BYTES // (1024 * 1024)} MB. The index is built in "
+            "full: review the list below and decide whether to merge.\n\n")
 
 
 def needs_toolchain_bump(toolchain: Optional[Mapping]) -> bool:
@@ -180,8 +198,13 @@ def render_body(inputs: Inputs, verified: bool, has_testing_pin: bool = False) -
         report += f"**Missing from the new archive ({len(missing):,}).** Left out of the index:\n\n{_paths_block(missing)}\n\n"
     if changed:
         report += f"**Changed content ({len(changed):,}).** Same path, different hash:\n\n{_paths_block(changed)}\n\n"
+    added = inputs.report.get("added", [])
+    if added:
+        report += (f"**Added files ({len(added):,}).** New in this SDK, beside already-indexed files "
+                   f"({inputs.report.get('addedBytes', 0):,} bytes installed):\n\n"
+                   f"{_paths_block(added, MAX_ADDED_SHOWN)}\n\n")
     if not report:
-        report = "No missing or changed files."
+        report = "No missing, changed or added files."
     if verified:
         verification = "**Verification passed:** the SDK installs from the new index and the samples compile against it."
         log_section = ""
@@ -192,9 +215,9 @@ def render_body(inputs: Inputs, verified: bool, has_testing_pin: bool = False) -
     pin_note = "" if has_testing_pin else (f"The Testing index (`{testing_name}`) is added but not pinned in the app yet.")
     d = inputs.detect
     n = rc_number(d)
-    rc_banner = "" if n is None else (
+    rc_banner = large_addition_note(inputs.report) + ("" if n is None else (
         f"**This is a release candidate (RC {n}), not a final Xcode release.** Merging pins the app to the RC's SDK "
-        "index. A newer RC or the final will replace this PR automatically.\n\n")
+        "index. A newer RC or the final will replace this PR automatically.\n\n"))
     return string.Template(TEMPLATE.read_text()).substitute(
         toolchain_note=toolchain_note(inputs.toolchain), rc_banner=rc_banner, verification=verification, xcode_version=_plain(d["xcodeVersion"]), xcode_build=_plain(d["xcodeBuild"]),
         sdk_version=_plain(d["sdkVersion"]), url=_plain(d["url"]), xip_size=f"{sdk['xip']['size']:,}",
@@ -229,7 +252,7 @@ class Plan:
 
 
 def plan_commands(inputs: Inputs, repo_root: Path, scratch: Path, repo: str, draft: bool, body_file: Path,
-                  base: str = BASE, needs_bump: bool = False) -> Plan:
+                  base: str = BASE, needs_bump: bool = False, large: bool = False) -> Plan:
     d = inputs.detect
     branch = f"sdk-index/{d['ref']}"
     sdk_name, testing_name = file_names(d)
@@ -237,10 +260,12 @@ def plan_commands(inputs: Inputs, repo_root: Path, scratch: Path, repo: str, dra
     index_dir, catalog = scratch / INDEX_DIR, scratch / CATALOG_PATH
     title = f"chore: SDK index for Xcode {release_label(d)} ({d['xcodeBuild']})"
     title += " (needs toolchain bump)" if needs_bump else ""
+    title += " (large SDK addition)" if large else ""
     git = ["git", "-C", str(repo_root)]
     pr = ["gh", "pr", "create", "--repo", repo, "--base", "main", "--head", branch, "--title", title,
           "--body-file", str(body_file)]
-    paths = (f"{INDEX_DIR}/{sdk_name}", f"{INDEX_DIR}/{testing_name}", CATALOG_PATH)
+    listing_name = sdk_name.removesuffix(".json") + "-paths.txt"
+    paths = (f"{INDEX_DIR}/{sdk_name}", f"{INDEX_DIR}/{testing_name}", f"{INDEX_DIR}/{listing_name}", CATALOG_PATH)
     remove_worktree = [*git, "worktree", "remove", "--force", str(scratch)]
     return Plan(
         stale=(remove_worktree, ["rm", "-rf", str(scratch)], [*git, "worktree", "prune"],
@@ -250,6 +275,7 @@ def plan_commands(inputs: Inputs, repo_root: Path, scratch: Path, repo: str, dra
             [*git, "worktree", "add", "-b", branch, str(scratch), base],
             ["cp", str(inputs.sdk_path), str(index_dir / sdk_name)],
             ["cp", str(inputs.testing_path), str(index_dir / testing_name)],
+            ["cp", str(inputs.sdk_path.with_name(listing_name)), str(index_dir / listing_name)],
             ["python3", "-I", str(index_dir / "pins.py"), "update", "iphoneos", "--sdk-version", d["sdkVersion"],
              "--sha256", sha, "--resource-name", sdk_name.removesuffix(".json"), "--file", str(catalog)],
             ["git", "-C", str(scratch), "add", "--", *paths],
@@ -328,8 +354,10 @@ def run(inputs: Inputs, *, dry_run: bool, runner: Callable[[Command, Mapping], N
     scratch = scratch_root / f"sdk-index-{d['ref']}"
     body_file = scratch_root / f"sdk-index-{d['ref']}.body.md"
     bump = needs_toolchain_bump(inputs.toolchain)
-    plan = plan_commands(inputs, repo_root, scratch, repo, draft=not verified or bump or toolchain_unverified(inputs.toolchain), body_file=body_file, base=base,
-                         needs_bump=bump)
+    large = large_addition(inputs.report)
+    is_draft = not verified or bump or large or toolchain_unverified(inputs.toolchain)
+    plan = plan_commands(inputs, repo_root, scratch, repo, draft=is_draft, body_file=body_file, base=base,
+                         needs_bump=bump, large=large)
     commands = plan.all
     if dry_run:
         try:
@@ -363,7 +391,7 @@ def run(inputs: Inputs, *, dry_run: bool, runner: Callable[[Command, Mapping], N
         for argv in plan.cleanup:
             _tolerant(runner, argv, plain_env)
         body_file.unlink(missing_ok=True)
-    out(f"opened {'draft ' if not verified or bump or toolchain_unverified(inputs.toolchain) else ''}PR for {plan.branch}")
+    out(f"opened {'draft ' if is_draft else ''}PR for {plan.branch}")
     close_superseded(runner, query, repo, d, plan.branch, with_token, out)
     return Result("opened", tuple(tuple(c) for c in commands), body)
 
