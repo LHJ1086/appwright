@@ -136,6 +136,9 @@ class ExpiredBodyTest < Minitest::Test
     assert_equal [nil, nil], AppleCookie.parse_result('<html>not json</html>')
     assert_equal [nil, nil], AppleCookie.parse_result('[1,2]')
     assert_equal [nil, nil], AppleCookie.parse_result('{"resultCode":"x"}')
+    assert_equal [nil, nil], AppleCookie.parse_result('{"resultCode":"11.5"}')
+    assert_equal [1100, nil], AppleCookie.parse_result('{"resultCode":"1100"}')
+    assert_equal [0, nil], AppleCookie.parse_result('{"resultCode":"0"}')
     assert_equal [nil, nil], AppleCookie.parse_result(nil)
     assert_operator AppleCookie.parse_result(%({"resultCode":1,"resultString":"#{'a' * 500}"}))[1].length, :<=, 80
   end
@@ -215,6 +218,18 @@ class RunTest < Minitest::Test
   def test_a_200_with_result_code_zero_and_no_cookie_is_missing_cookies
     assert_raises(AppleCookie::MissingCookies) { run_flow([Response.new('200', [], 0, nil)]) }
     assert_empty @execs
+  end
+
+  def test_a_string_result_code_1100_is_expired_and_refreshes
+    code, str = AppleCookie.parse_result('{"resultCode":"1100","resultString":"Your session has expired."}')
+    run_flow([Response.new('200', [], code, str)])
+    assert_equal 1, @refreshes
+  end
+
+  def test_a_string_result_code_0_is_not_expired
+    code, = AppleCookie.parse_result('{"resultCode":"0"}')
+    assert_raises(AppleCookie::MissingCookies) { run_flow([Response.new('200', [], code, nil)]) }
+    assert_equal 0, @refreshes
   end
 
   def test_a_failed_refresh_fails_and_execs_nothing

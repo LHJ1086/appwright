@@ -105,15 +105,25 @@ module AppleCookie
   Response = Struct.new(:code, :set_cookies, :result_code, :result_string)
 
   # [resultCode, resultString] from a listDownloads body; [nil, nil] unless it is a JSON object with an
-  # integer resultCode. The string is trimmed and stripped of control characters.
+  # integer (or integer-string) resultCode. The string is trimmed and stripped of control characters.
   def self.parse_result(body)
     data = JSON.parse(body.to_s)
-    return [nil, nil] unless data.is_a?(Hash) && data['resultCode'].is_a?(Integer)
+    return [nil, nil] unless data.is_a?(Hash)
+
+    code = normalize_result_code(data['resultCode'])
+    return [nil, nil] if code.nil?
 
     str = data['resultString']
-    [data['resultCode'], str.is_a?(String) ? str.gsub(/[[:cntrl:]]/, ' ').strip[0, RESULT_STRING_MAX] : nil]
+    [code, str.is_a?(String) ? str.gsub(/[[:cntrl:]]/, ' ').strip[0, RESULT_STRING_MAX] : nil]
   rescue JSON::ParserError
     [nil, nil]
+  end
+
+  # An Integer, or a string of digits (Apple has sent either) as one; anything else is nil.
+  def self.normalize_result_code(raw)
+    return raw if raw.is_a?(Integer)
+
+    raw.is_a?(String) && raw.match?(/\A-?\d+\z/) ? Integer(raw, 10) : nil
   end
 
   def self.post_list_downloads(uri, cookie_header)
