@@ -32,6 +32,7 @@ jobs:
     runs-on: blackpaw-macos-tahoe-xcode-27-2 # Ghast: a fresh, ephemeral Tart macOS VM per job
     timeout-minutes: 120
     permissions:
+      contents: read # the frontend-kit step downloads a release asset from this (private) repo
       issues: write # notify.sh files a failure issue here; the token reaches only that script
     steps:
       - name: Check out the public repo
@@ -55,6 +56,14 @@ jobs:
         env:
           OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
         run: scripts/sdk-index/fastlane_fetch.sh
+
+      # Verify compiles the samples with the app's own swift-frontend (see docs/sdk-index-runner.md). The step never
+      # fails: a missing asset or a hash mismatch exports FRONTEND_KIT_ERROR, and the PR is then a draft.
+      - name: Fetch the app's compiler (frontend kit)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KIT_REPO: ${{ github.repository }}
+        run: scripts/sdk-index/fetch_frontend_kit.sh "$RUNNER_TEMP/frontend-kit"
 
       - name: Update the SDK index
         env:

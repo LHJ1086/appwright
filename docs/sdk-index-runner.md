@@ -76,7 +76,34 @@ Lint after any edit: `actionlint -config-file scripts/sdk-index/companion/action
 
 When a sample compile fails, `sdk-e2e.sh` prints the compile log's `error:` lines (plus their `note:`/context lines, capped at 40) before a short tail, and `open_pr.py` puts the same diagnostics ahead of the tail in the PR's log block. `/usr/bin/time -l` stats are dropped from both; the full logs stay in the run's work dir (`KEEP=1`). Logic: `diagnostics.py`.
 
-`sdk-e2e.sh` also runs `toolchain_check.py` on the installed SDK (when `TOOLCHAIN_REPORT` is set, as `build_verify.sh` does) and writes `toolchain.json`. It compares the `swift-compiler-version` header of the SDK's swiftinterfaces with `ToolchainInfo.swiftVersion` in `BuildArgs.swift` (parsed, not copied). If the SDK's compiler is newer, the PR is a draft titled "... (needs toolchain bump)" and its body starts with "Built by swiftlang-A; the app's compiler is swiftlang-B. Moving to this SDK needs an app release with a rebuilt toolchain." This holds even when verify passed, because verify uses the runner's Xcode. If it can't be determined, the body gets a warning line and the PR is a draft (fail closed).
+`sdk-e2e.sh` compiles the `app` and `macros` samples with the app's own compiler when `FRONTEND_KIT` names an unpacked frontend kit (below); the linker is still Xcode's. It also runs `toolchain_check.py` on the installed SDK (when `TOOLCHAIN_REPORT` is set, as `build_verify.sh` does) and writes `toolchain.json`: the `swift-compiler-version` header of the SDK's swiftinterfaces compared with `ToolchainInfo.swiftVersion` in `BuildArgs.swift` (parsed, not copied), plus which compiler verify used (`verifier`: `app` or `unavailable`). `open_pr.py` decides from that and the verify result:
+
+| SDK compiler vs app | verify with the app's compiler | PR |
+|---|---|---|
+| same or older | pass | ready |
+| newer | pass | ready; the body starts "Built by swiftlang-A; verified with the app's compiler swiftlang-B." |
+| newer | fail | draft titled "... (needs toolchain bump)" |
+| same or older | fail | the normal verify-failed draft |
+| unknown, or no report | any | draft with a warning line (fail closed) |
+| any | kit unavailable | counts as a fail: draft, titled "(needs toolchain bump)" when the SDK compiler is newer, with "The app's compiler was not available: <reason>" first. The samples still compile with Xcode's frontend so the log shows what breaks. |
+
+A large addition (see the new-files rule) still makes a draft whatever the table says.
+
+## The frontend kit
+
+The kit is a tarball of the app's macOS host `swift-frontend`, its non-OS dylibs, the app's resource dir, and Xcode's macOS macro plugins and swift-syntax host dylibs (un-retagged; the set `retag-plugins.sh` ships). It is a release asset on the private repo, tag `frontend-<swiftVersion>`, and `scripts/sdk-index/frontend.json` pins its name, `sha256` and size. The workflow's "Fetch the app's compiler" step runs `fetch_frontend_kit.sh` with the job's `github.token` (the job has `contents: read`): download, size and hash check, unpack to `$RUNNER_TEMP/frontend-kit`, check `KIT.json` names the pinned swiftVersion and the frontend runs, then export `FRONTEND_KIT`. Any failure exports `FRONTEND_KIT_ERROR=<reason>` instead and the step still succeeds, so the PR is a draft rather than the job failing. For a local dry run, unpack the kit and export `FRONTEND_KIT` yourself; without it the PR is a draft.
+
+`test_frontend_kit.py` fails when `frontend.json`'s `swiftVersion` differs from `ToolchainInfo.swiftVersion`, so a toolchain bump can't forget the kit.
+
+Rebuild and upload a kit (when the toolchain changes; needs Evan's approval for the upload):
+
+1. Update `frontend.json`'s `swiftVersion`, `tag` and `asset` (`frontend-<swiftVersion>`, `frontend-kit-<swiftVersion>.tar.gz`) to match the new `ToolchainInfo.swiftVersion`.
+2. Make sure the host toolchain is built (`work/build/host/swift-macosx-arm64`), `scripts/make-resource-dir.sh` has produced `work/dist/resource-dir`, and `xcode-select` points at the Xcode the app's plugins came from (the script stops if its compiler isn't the pinned swiftVersion).
+3. `scripts/sdk-index/package_frontend.sh <main-checkout>/work <out-dir>`. It prints the asset path, `sha256` and `bytes`; the same inputs give the same bytes. Put the hash and size in `frontend.json`.
+4. Check it standalone from an empty directory: unpack, then `FRONTEND=<kit>/bin/swift-frontend RESDIR=<kit>/resource-dir CLANG_RT=<kit>/resource-dir/libclang_rt.ios.a PLUGIN_PATH_SET=1 EXTRA_FE="-plugin-path <kit>/lib/swift/host/plugins" SDKDIR=<slice> scripts/dryrun.sh ios macros <out> cold` (and `app`).
+5. `gh release create frontend-<swiftVersion> <asset> -R blackpaw-studio/appwright-sdk-index`, then commit `frontend.json`.
+
+The host build's own `-version` reads `Swift version 6.4.2 (swift-6.4.2-RELEASE)`, not Xcode's `swiftlang-6.4.2.1.9`: the pin names the Xcode build whose swiftinterfaces the app is compared against, and `package_frontend.sh` checks both.
 
 ## Failure reporting
 

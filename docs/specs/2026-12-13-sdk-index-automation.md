@@ -82,11 +82,14 @@ final never moves back to an RC. The RC and its final use different branches (`s
 device does, then run the existing host e2e compile (`scripts/sdk-e2e.sh`) and the guest-tests
 sample against it. A failure still opens the PR, as a draft with the log, so a toolchain mismatch
 is visible. A failed compile puts the log's `error:` lines (with their notes, about 40 lines) ahead of the
-tail, in the verify output and the PR body; `time -l` stats are dropped. Verify compiles with the runner's Xcode, not
-the app's vendored frontend, so a separate toolchain pre-check (`toolchain_check.py`) compares the
-`// swift-compiler-version:` header of the installed SDK's swiftinterfaces with the compiler pinned in
-`BuildArgs.swift`. A newer SDK compiler makes the PR a draft titled "(needs toolchain bump)" with a leading
-explanation, even when verify passed; equal or older changes nothing; an undeterminable or missing result adds a warning line and also makes the PR a draft (fail closed).
+tail, in the verify output and the PR body; `time -l` stats are dropped. Verify compiles the samples with the app's own compiler
+(a "frontend kit" fetched from the private repo's release assets and pinned by `scripts/sdk-index/frontend.json`; see
+`2026-12-14-verify-with-app-frontend.md`), with Xcode's linker. `toolchain_check.py` compares the
+`// swift-compiler-version:` header of the installed SDK's swiftinterfaces with the compiler pinned in `BuildArgs.swift`,
+and `open_pr.py` decides from that and the result: same or older and passing is ready; newer and passing is ready with
+"Built by swiftlang-A; verified with the app's compiler swiftlang-B."; a failure is a draft (titled "(needs toolchain
+bump)" when the SDK's compiler is newer); an undeterminable comparison, or a kit that is missing or fails its hash
+check, is a draft too (fail closed).
 
 **PR:** opened on the public repo with a fine-grained PAT (contents + pull requests on
 `blackpaw-studio/appwright` only), held in 1Password. Branch `sdk-index/<ver>`, adds the JSON files and updates the pinned hashes in
