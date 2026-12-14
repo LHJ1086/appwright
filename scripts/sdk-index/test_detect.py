@@ -25,9 +25,10 @@ def row(number, build, release, sdk=None, url=None):
             "links": {"download": {"url": url or f"{APPLE}/Xcode_{number}/Xcode_{number}.xip"}}}
 
 
-def detect(rows=ROWS, pinned="27.2", include_rc=False, has_pr=lambda ref: False, log=None, version=None):
+def detect(rows=ROWS, pinned="27.2", include_rc=False, has_pr=lambda ref: False, log=None, version=None,
+           pinned_build=None):
     return D.detect(rows, pinned_sdk_version=pinned, include_rc=include_rc, has_pr=has_pr,
-                    log=log or (lambda _m: None), force_version=version)
+                    log=log or (lambda _m: None), force_version=version, pinned_build=pinned_build)
 
 
 class UntrustedFieldTests(unittest.TestCase):
@@ -76,6 +77,41 @@ class DetectTests(unittest.TestCase):
         rows = [row("27.3", "27C50", {"release": True}), row("27.3", "27C47", {"rc": 1})] + list(ROWS)
         c = detect(rows, include_rc=True)
         self.assertEqual((c.xcode_build, c.ref), ("27C50", "27.3"))
+
+    def test_a_newer_rc_beats_an_older_final_when_rcs_are_included(self):
+        c = detect(pinned="27.1", pinned_build="27B1", include_rc=True)
+        self.assertEqual(c.ref, "27.3-rc1")
+        self.assertEqual(detect(pinned="27.1", pinned_build="27B1").ref, "27.2")
+
+    def test_a_final_of_the_pinned_rcs_version_counts_as_newer(self):
+        rows = [row("27.3", "27C50", {"release": True}), row("27.3", "27C47", {"rc": 1})]
+        c = detect(rows, pinned="27.3", pinned_build="27C47", include_rc=True)
+        self.assertEqual((c.xcode_build, c.ref), ("27C50", "27.3"))
+        self.assertEqual(detect(rows, pinned="27.3", pinned_build="27C47").ref, "27.3")  # even with rcs excluded
+
+    def test_a_newer_rc_of_the_pinned_rcs_version_counts_as_newer(self):
+        rows = [row("27.3", "27C48", {"rc": 2}), row("27.3", "27C47", {"rc": 1})]
+        self.assertEqual(detect(rows, pinned="27.3", pinned_build="27C47", include_rc=True).ref, "27.3-rc2")
+        self.assertIsNone(detect(rows, pinned="27.3", pinned_build="27C47"))  # rcs excluded
+
+    def test_a_pinned_final_never_goes_back_to_an_rc_of_its_version(self):
+        rows = [row("27.3", "27C50", {"release": True}), row("27.3", "27C47", {"rc": 1})]
+        self.assertIsNone(detect(rows, pinned="27.3", pinned_build="27C50", include_rc=True))
+
+    def test_the_pinned_build_itself_or_an_older_rc_gives_nothing(self):
+        rows = [row("27.3", "27C48", {"rc": 2}), row("27.3", "27C47", {"rc": 1})]
+        self.assertIsNone(detect(rows, pinned="27.3", pinned_build="27C48", include_rc=True))
+
+    def test_a_pinned_build_missing_from_the_feed_falls_back_to_the_sdk_compare(self):
+        rows = [row("27.3", "27C50", {"release": True})]
+        self.assertIsNone(detect(rows, pinned="27.3", pinned_build="27CGONE"))
+
+    def test_the_final_gets_its_own_pr_even_when_the_rc_has_one(self):
+        rows = [row("27.3", "27C50", {"release": True}), row("27.3", "27C47", {"rc": 1})]
+        asked = []
+        c = detect(rows, pinned="27.3", pinned_build="27C47", include_rc=True,
+                   has_pr=lambda ref: asked.append(ref) or ref == "27.3-rc1")
+        self.assertEqual((c.ref, asked), ("27.3", ["27.3"]))
 
     def test_an_equal_or_older_sdk_gives_nothing(self):
         self.assertIsNone(detect(pinned="27.2"))
@@ -144,6 +180,15 @@ class DetectTests(unittest.TestCase):
             with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
                 code = D.main(argv, fetch=lambda: raw, has_pr=lambda _r: False)
             self.assertEqual(code, 0)
+            self.assertEqual(json.loads(out.getvalue()).get("xcodeVersion"), want)
+
+    def test_cli_reads_the_pinned_build_so_an_rc_pin_upgrades_to_its_final(self):
+        raw = json.dumps([row("27.3", "27C50", {"release": True}), row("27.3", "27C47", {"rc": 1})]).encode()
+        for build, want in (("27C47", "27.3"), ("27C50", None)):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+                D.main(["--pinned-sdk-version", "27.3", "--pinned-build", build], fetch=lambda: raw,
+                       has_pr=lambda _r: False)
             self.assertEqual(json.loads(out.getvalue()).get("xcodeVersion"), want)
 
     def test_cli_fails_loudly_on_an_unusable_feed(self):
