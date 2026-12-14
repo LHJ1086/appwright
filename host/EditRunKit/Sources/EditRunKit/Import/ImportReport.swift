@@ -64,6 +64,8 @@ public struct ImportReport: Equatable, Sendable {
         case assetsOutsideResources(Int)
         case invalidDomainsDropped([String])
         case invalidFlagsDropped([String])
+        /// The archive's SDK version isn't a plain version number, so the default was used.
+        case invalidSDKVersionReplaced(String, with: String)
         case packageNotOnGitHub(String)
         case packageWithoutVersion(String)
         case packageManifestUnreadable(String)
@@ -79,6 +81,7 @@ public struct ImportReport: Equatable, Sendable {
             case .assetsOutsideResources(let n): "\(n) file\(n == 1 ? "" : "s") outside Resources/ and Assets/ went to the top of Assets/."
             case .invalidDomainsDropped(let d): "Dropped approved domains that aren't valid: \(d.joined(separator: ", "))."
             case .invalidFlagsDropped(let f): "Dropped custom flags that aren't valid: \(f.joined(separator: ", "))."
+            case let .invalidSDKVersionReplaced(_, replacement): "The archive's iOS SDK version couldn't be read, so the project uses iOS \(replacement)."
             case .packageNotOnGitHub(let url): "Package \(url) isn't on GitHub, so it wasn't added."
             case .packageWithoutVersion(let url): "Package \(url) is pinned to a branch or revision, so it wasn't added."
             case .packageManifestUnreadable(let why): "Package.swift couldn't be read (\(why)), so no packages were added from it."

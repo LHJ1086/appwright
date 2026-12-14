@@ -88,6 +88,24 @@ import Foundation
         #expect(mapping.report.renames == [ImportReport.Rename(from: "Weather/Assets/a/b/c/d/e.json", to: "e.json")])
     }
 
+    @Test(arguments: ["27.3", "28", "27.2.1"])
+    func anSDKVersionOfTheRightShapeIsKeptEvenWhenNothingInstalledMatchesIt(_ version: String) throws {
+        var project = v2Project()
+        project.build.sdkVersion = version
+        let mapping = try TreeFixture.map(v2Tree(project), defaultSDKVersion: "27.9")
+        #expect(mapping.plan.build.sdkVersion == version)
+        #expect(!mapping.report.warnings.contains { if case .invalidSDKVersionReplaced = $0 { true } else { false } })
+    }
+
+    @Test(arguments: ["27.2.1.4", "x", "", "../", "27.", ".2", "27.2\n", "２７"])
+    func anSDKVersionOfTheWrongShapeBecomesTheDefaultAndIsReported(_ version: String) throws {
+        var project = v2Project()
+        project.build.sdkVersion = version
+        let mapping = try TreeFixture.map(v2Tree(project), defaultSDKVersion: "27.9")
+        #expect(mapping.plan.build.sdkVersion == "27.9")
+        #expect(mapping.report.warnings.contains(.invalidSDKVersionReplaced(version, with: "27.9")))
+    }
+
     @Test func aHostileManifestCannotSmuggleBadSettings() throws {
         var project = v2Project()
         project.allowedDomains = ["api.example.com", "not a domain/../x"]

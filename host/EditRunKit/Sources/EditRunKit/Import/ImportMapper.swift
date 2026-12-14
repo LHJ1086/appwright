@@ -84,7 +84,7 @@ public enum ImportMapper {
             shape: .shareSource, name: name,
             displayName: (try? ProjectStore.validName(manifest.displayName ?? "")) ?? name,
             bundleID: manifest.bundleID, icon: manifest.icon, template: manifest.template,
-            build: sanitized(manifest.build ?? .default, report: &report),
+            build: sanitized(manifest.build ?? .default, defaultSDKVersion: context.defaultSDKVersion, report: &report),
             allowedDomains: sanitized(domains: manifest.allowedDomains ?? [], report: &report),
             origin: context.origin ?? manifest.origin,
             sources: sources, assets: assets.files, assetOrder: assetOrder,
@@ -151,7 +151,7 @@ public enum ImportMapper {
     }
 
     /// Settings from an archive, with flags the build would refuse dropped and reported.
-    private static func sanitized(_ build: BuildSettings, report: inout ImportReport) -> BuildSettings {
+    private static func sanitized(_ build: BuildSettings, defaultSDKVersion: String, report: inout ImportReport) -> BuildSettings {
         var kept: [String] = [], dropped: [String] = []
         for flag in build.customFlags {
             let ok = BuildSettings.isValidFlagName(flag) && flag.count <= BuildSettings.maxFlagLength
@@ -161,7 +161,17 @@ public enum ImportMapper {
         if !dropped.isEmpty { report.warnings.append(.invalidFlagsDropped(dropped)) }
         var copy = build
         copy.customFlags = kept
+        if !isValidSDKVersion(build.sdkVersion) {
+            report.warnings.append(.invalidSDKVersionReplaced(build.sdkVersion, with: defaultSDKVersion))
+            copy.sdkVersion = defaultSDKVersion
+        }
         return copy
+    }
+
+    /// `\d+(\.\d+){0,2}`, ASCII digits only. Whether the version is installed or cataloged is decided at build time.
+    static func isValidSDKVersion(_ version: String) -> Bool {
+        let parts = version.split(separator: ".", omittingEmptySubsequences: false)
+        return (1...3).contains(parts.count) && parts.allSatisfy { !$0.isEmpty && $0.utf8.allSatisfy { (48...57).contains($0) } }
     }
 
     private static func sanitized(domains: [String], report: inout ImportReport) -> [String] {

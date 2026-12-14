@@ -14,8 +14,10 @@ enum TreeFixture {
     }
 
     static func map(_ tree: ImportTree, name: String? = nil, fallback: String = "Archive",
-                    limits: ImportMapper.Limits = .standard) throws -> ImportMapping {
-        try ImportMapper.map(tree, context: ImportContext(name: name, fallbackName: fallback, limits: limits)).get()
+                    limits: ImportMapper.Limits = .standard,
+                    defaultSDKVersion: String = BuildSettings.legacySDKVersion) throws -> ImportMapping {
+        try ImportMapper.map(tree, context: ImportContext(name: name, fallbackName: fallback, limits: limits,
+                                                          defaultSDKVersion: defaultSDKVersion)).get()
     }
 
     static var pngData: Data { Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) }
