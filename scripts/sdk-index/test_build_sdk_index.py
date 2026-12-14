@@ -2,7 +2,9 @@
 
 Run: python3 -I -m unittest discover scripts/sdk-index
 """
+import contextlib
 import hashlib
+import io
 import json
 import sys
 import tempfile
@@ -112,6 +114,70 @@ class BuildIndexTests(unittest.TestCase):
         self.assertEqual(doc["format"], 1)
         self.assertEqual([e["hdr"] for e in doc["entries"] if "hdr" in e],
                          sorted(e["hdr"] for e in doc["entries"] if "hdr" in e))
+
+
+class FromIndexTests(unittest.TestCase):
+    """--from-index: the entry set comes from a previous index, not a slice dir."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.entries = S.sample_entries()
+        cls.xip = S.sample_xip()
+        with tempfile.TemporaryDirectory() as tmp:
+            slice_dir = Path(tmp) / "slice"
+            S.write_sample_slice(slice_dir, B.add_arm64_to_tbd_targets)
+            cls.prev = B.build_index(X.BytesReader(cls.xip.data), URL, slice_dir)
+        cls.prev_bytes = B.canonical_bytes(cls.prev)
+
+    def rebuild(self, entries=None, url=URL):
+        xip = self.xip if entries is None else S.build_xip(entries, chunk_bytes=900)
+        scan = B.scan_xip(X.BytesReader(xip.data))
+        plan, expected = B.plan_from_index(self.prev)
+        return B.build_component(scan, X.BytesReader(xip.data), url, plan, expected)
+
+    def test_the_same_archive_reproduces_the_index_byte_for_byte(self):
+        index, report = self.rebuild()
+        self.assertEqual(B.canonical_bytes(index), self.prev_bytes)
+        self.assertEqual((report.missing, report.changed), ((), ()))
+
+    def test_a_file_dropped_from_the_archive_is_reported_missing_and_left_out(self):
+        gone = f"./{S.ROOT}/usr/lib/swift/Foo.swiftmodule"
+        index, report = self.rebuild([e for e in self.entries if e[0] != gone])
+        self.assertEqual(report.missing, ("usr/lib/swift/Foo.swiftmodule",))
+        self.assertEqual(report.changed, ())
+        paths = {e["path"] for e in index["entries"]}
+        self.assertNotIn("usr/lib/swift/Foo.swiftmodule", paths)
+        self.assertIn("usr/lib/swift", paths)  # its dir stays
+        self.assertEqual(index["totals"]["files"], self.prev["totals"]["files"] - 1)
+
+    def test_a_file_with_new_content_is_reported_changed_with_its_new_hash(self):
+        target = f"./{S.ROOT}/System/Library/Frameworks/Big.framework/Headers/Big.h"
+        new = S.blob("big.h v2", 3100)
+        index, report = self.rebuild([(n, m, new if n == target else d, *r) for n, m, d, *r in self.entries])
+        rel = "System/Library/Frameworks/Big.framework/Headers/Big.h"
+        self.assertEqual(report.changed, (rel,))
+        self.assertEqual(report.missing, ())
+        row = next(e for e in index["entries"] if e["path"] == rel)
+        self.assertEqual((row["sha256"], row["size"]), (sha(new), len(new)))
+
+    def test_cli_writes_the_index_and_a_paths_only_report(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            (tmp / "x.xip").write_bytes(self.xip.data)
+            (tmp / "prev.json").write_bytes(self.prev_bytes)
+            argv = ["--xip", str(tmp / "x.xip"), "--url", URL, "--from-index", str(tmp / "prev.json"),
+                    "--out", str(tmp / "out.json"), "--report", str(tmp / "report.json")]
+            with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(B.main(argv), 0)
+            self.assertEqual((tmp / "out.json").read_bytes(), self.prev_bytes)
+            self.assertEqual(json.loads((tmp / "report.json").read_text()), {"missing": [], "changed": []})
+            self.assertEqual(out.getvalue().strip(), sha(self.prev_bytes))
+
+    def test_cli_needs_exactly_one_of_slice_dir_and_from_index(self):
+        base = ["--xip", "x", "--url", URL, "--out", "o"]
+        for extra in ([], ["--slice-dir", "s", "--from-index", "i"]):
+            with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                B.main(base + extra)
 
 
 if __name__ == "__main__":

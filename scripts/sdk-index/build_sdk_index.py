@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Build the SDK index (format 1) for one Xcode .xip: where each slice file sits in the archive.
 
-usage: build_sdk_index.py --xip <local .xip or https URL> --url <download url> --slice-dir <dir> --out <json>
-           [--workers 8]
+usage: build_sdk_index.py --xip <local .xip or https URL> --url <download url> --out <json>
+           (--slice-dir <dir> | --from-index <previous index json>) [--report <json>] [--workers 8]
 
 The slice dir defines the entry set: every file, dir and symlink under it (lstat, so
 the slice's own symlinks stay symlinks). Each file is found in the archive by walking
@@ -10,6 +10,10 @@ its path from the SDK root through the archive's symlinks (and hardlinks to the 
 that carries the data), hashed after the arm64 .tbd transform, and checked against the
 slice copy byte for byte. The output is canonical JSON (sorted keys, no whitespace); its
 sha256 is printed and is what the app pins. See docs/sdk-index-format.md.
+
+--from-index takes the entry set from a previous index instead (the next Xcode release has no
+slice yet). There is no reference copy then, so a file the new archive lacks is left out and a
+file whose hash differs is kept; both are listed (paths only) in --report.
 """
 from __future__ import annotations
 
@@ -25,6 +29,7 @@ import re
 import sys
 import unicodedata
 from collections import deque
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Iterator, Optional
 
@@ -225,9 +230,51 @@ def xz_stream_info(raw: bytes) -> str:
     return f"{check}/{'+'.join(ids)}"
 
 
-def build_index(reader: X.RangeReader, url: str, slice_dir: Path,
-                exclude: tuple[str, ...] = DEFAULT_EXCLUDE, workers: int = 1,
-                log: Callable[[str], None] = lambda _m: None) -> dict:
+@dataclass(frozen=True)
+class Scan:
+    """One pass over an archive: everything every component build needs."""
+    table: X.ChunkTable
+    content: X.XarContent
+    entries: dict
+    carriers: dict
+    prefix: str  # the SDK root
+    version: str
+    build: str
+
+
+@dataclass(frozen=True)
+class Report:
+    """Paths only, never content. Index mode fills these instead of raising."""
+    missing: tuple[str, ...] = ()  # planned files the archive no longer has
+    changed: tuple[str, ...] = ()  # files whose sha256 differs from the reference
+
+
+@dataclass(frozen=True)
+class Expected:
+    """What each planned file should hash to. Strict (slice) mode raises on a mismatch or a missing
+    file; otherwise (previous index) both are reported."""
+    digest_of: Callable[[str], str]
+    strict: bool
+
+    @staticmethod
+    def from_slice(slice_dir: Path) -> "Expected":
+        return Expected(lambda rel: hashlib.sha256((slice_dir / rel).read_bytes()).hexdigest(), True)
+
+
+Plan = list[tuple[str, str, Optional[str]]]
+
+
+def plan_from_index(prev: dict) -> tuple[Plan, Expected]:
+    """The files, dirs and symlinks a previous index lists, with its hashes as the reference."""
+    plan, digests = [], {}
+    for e in prev["entries"]:
+        plan.append((e["path"], e["kind"], e.get("target")))
+        if e["kind"] == "file":
+            digests[e["path"]] = e["sha256"]
+    return plan, Expected(digests.__getitem__, False)
+
+
+def scan_xip(reader: X.RangeReader, workers: int = 1, log: Callable[[str], None] = lambda _m: None) -> Scan:
     content = X.read_xar_files(reader).get("Content")
     if content is None:
         raise IndexError_("xar TOC has no Content file")
@@ -236,19 +283,39 @@ def build_index(reader: X.RangeReader, url: str, slice_dir: Path,
     entries, carriers = scan_archive(reader, table, workers, log)
     prefix, version = pick_sdk_root(entries)
     app = prefix.split("/")[0]
-    cache = ChunkCache(reader, table)
+    vp = entries.get(f"{app}/Contents/version.plist")
+    if vp is None:
+        raise IndexError_("no Contents/version.plist in the archive")
+    build = plistlib.loads(ChunkCache(reader, table).bytes(vp.data_off, vp.data_end))["ProductBuildVersion"]
+    return Scan(table, content, entries, carriers, prefix, version, build)
 
-    plan = walk_slice(Path(slice_dir), exclude)
-    files = sorted(((rel, source_entry(rel, prefix, entries, carriers)) for rel, k, _ in plan if k == "file"),
-                   key=lambda t: (t[1].header_off, t[0]))
-    out_entries, needed, installed = [], set(), 0
+
+def build_component(scan: Scan, reader: X.RangeReader, url: str, plan: Plan, expected: Expected,
+                    prefix: Optional[str] = None,
+                    log: Callable[[str], None] = lambda _m: None) -> tuple[dict, Report]:
+    """One index (format 1) for the planned paths, rooted at `prefix` (default: the SDK root)."""
+    prefix, table, cache = prefix or scan.prefix, scan.table, ChunkCache(reader, scan.table)
+    missing, sourced = [], []
+    for rel, kind, _ in plan:
+        if kind != "file":
+            continue
+        try:
+            sourced.append((rel, source_entry(rel, prefix, scan.entries, scan.carriers)))
+        except IndexError_:
+            if expected.strict:
+                raise
+            missing.append(rel)
+    files = sorted(sourced, key=lambda t: (t[1].header_off, t[0]))
+    out_entries, needed, installed, changed = [], set(), 0, []
     for rel, e in files:
         if cache.bytes(e.header_off + X.ODC_LEN, e.data_off - 1) != f"./{e.name}".encode():
             raise IndexError_(f"cpio name at {e.header_off} is not './{e.name}' (the app assumes './' names)")
         data, transform = transform_bytes(rel, cache.bytes(e.data_off, e.data_end))
         digest = hashlib.sha256(data).hexdigest()
-        if digest != hashlib.sha256((Path(slice_dir) / rel).read_bytes()).hexdigest():
-            raise IndexError_(f"archive bytes differ from the slice copy: {rel}")
+        if digest != expected.digest_of(rel):
+            if expected.strict:
+                raise IndexError_(f"archive bytes differ from the slice copy: {rel}")
+            changed.append(rel)
         first = table.chunk_at(e.header_off)
         needed |= set(range(first, table.chunk_at(max(e.data_end, e.header_off + 1) - 1) + 1))
         row = {"path": rel, "kind": "file", "mode": e.mode & 0o777, "chunk": first,
@@ -265,21 +332,28 @@ def build_index(reader: X.RangeReader, url: str, slice_dir: Path,
     chunks = [table.chunks[i] for i in sorted(needed)]
     log("  xz check/filters in needed chunks: " + ", ".join(sorted(
         {xz_stream_info(reader.read_range(c.offset, min(c.csize, 64))) for c in chunks if not c.raw})))
-    vp = entries.get(f"{app}/Contents/version.plist")
-    if vp is None:
-        raise IndexError_("no Contents/version.plist in the archive")
-    build = plistlib.loads(ChunkCache(reader, table).bytes(vp.data_off, vp.data_end))["ProductBuildVersion"]
-    return {
-        "format": FORMAT, "sdkName": "iphoneos", "sdkVersion": version, "xcodeBuild": build,
+    index = {
+        "format": FORMAT, "sdkName": "iphoneos", "sdkVersion": scan.version, "xcodeBuild": scan.build,
         "sdkPrefix": prefix,
-        "xip": {"url": url, "size": reader.total_size, "contentOffset": content.offset,
-                "contentLength": content.length},
+        "xip": {"url": url, "size": reader.total_size, "contentOffset": scan.content.offset,
+                "contentLength": scan.content.length},
         "totals": {"downloadBytes": sum(c.csize for c in chunks), "installedBytes": installed,
                    "files": len(files)},
         "chunks": [{"i": c.idx, "off": c.offset, "clen": c.csize, "ulen": c.usize, "uoff": c.uoff,
                     "raw": c.raw} for c in chunks],
         "entries": sorted(out_entries, key=lambda r: (r.get("hdr", -1), r["path"])),
     }
+    return index, Report(tuple(sorted(missing)), tuple(sorted(changed)))
+
+
+def build_index(reader: X.RangeReader, url: str, slice_dir: Path,
+                exclude: tuple[str, ...] = DEFAULT_EXCLUDE, workers: int = 1,
+                log: Callable[[str], None] = lambda _m: None) -> dict:
+    """The SDK index for a slice dir (strict: raises on any difference from the slice)."""
+    scan = scan_xip(reader, workers, log)
+    index, _ = build_component(scan, reader, url, walk_slice(Path(slice_dir), exclude),
+                               Expected.from_slice(Path(slice_dir)), log=log)
+    return index
 
 
 def canonical_bytes(index: dict) -> bytes:
@@ -290,7 +364,10 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--xip", required=True)
     ap.add_argument("--url", required=True)
-    ap.add_argument("--slice-dir", required=True)
+    src = ap.add_mutually_exclusive_group(required=True)
+    src.add_argument("--slice-dir")
+    src.add_argument("--from-index", help="previous index JSON: reuse its entry set instead of a slice")
+    ap.add_argument("--report", help="write {missing, changed} paths (JSON); never content")
     ap.add_argument("--out", required=True)
     ap.add_argument("--workers", type=int, default=8)
     args = ap.parse_args(argv)
@@ -300,7 +377,13 @@ def main(argv=None) -> int:
 
     reader = H.open_reader(args.xip)
     try:
-        index = build_index(reader, args.url, Path(args.slice_dir), workers=args.workers, log=log)
+        scan = scan_xip(reader, args.workers, log)
+        if args.slice_dir:
+            slice_dir = Path(args.slice_dir)
+            plan, expected = walk_slice(slice_dir, DEFAULT_EXCLUDE), Expected.from_slice(slice_dir)
+        else:
+            plan, expected = plan_from_index(json.loads(Path(args.from_index).read_text()))
+        index, report = build_component(scan, reader, args.url, plan, expected, log=log)
     except (IndexError_, X.FormatError, H.AuthError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
@@ -308,9 +391,13 @@ def main(argv=None) -> int:
         reader.close()
     data = canonical_bytes(index)
     Path(args.out).write_bytes(data)
+    if args.report:
+        Path(args.report).write_text(json.dumps({"missing": list(report.missing), "changed": list(report.changed)},
+                                                indent=1) + "\n")
     t = index["totals"]
     log(f"  entries={len(index['entries'])} files={t['files']} chunks={len(index['chunks'])} "
-        f"download={t['downloadBytes']} installed={t['installedBytes']} bytes={len(data)}")
+        f"download={t['downloadBytes']} installed={t['installedBytes']} bytes={len(data)} "
+        f"missing={len(report.missing)} changed={len(report.changed)}")
     print(hashlib.sha256(data).hexdigest())
     return 0
 
