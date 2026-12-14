@@ -5,7 +5,7 @@ usage: build_all.py --xip <path or https URL> --url <download url> --from-index 
                     --out-dir <dir> [--report <json>] [--workers 8]
 
 Writes <out-dir>/iphoneos-<ver>.json and iphoneos-<ver>-testing.json (ver = the archive's SDK version) and prints
-a JSON summary on stdout. --report gets {missing, changed} (paths only). A remote .xip needs the Apple cookie in
+a JSON summary on stdout. --report gets {missing, changed, added, addedBytes} (paths only). A remote .xip needs the Apple cookie in
 APPLE_DOWNLOAD_COOKIE (scripts/sdk-index/with-apple-cookie).
 """
 from __future__ import annotations
@@ -35,8 +35,7 @@ class BuildAll:
 def build_all(reader: X.RangeReader, url: str, prev: dict, out_dir: Path, workers: int = 1,
               log: Callable[[str], None] = lambda _m: None) -> BuildAll:
     scan = B.scan_xip(reader, workers, log)
-    plan, expected = B.plan_from_index(prev)
-    sdk, report = B.build_component(scan, reader, url, plan, expected, log=log)
+    sdk, report = B.build_sdk_from_index(scan, reader, url, prev, log)
     testing, _ = B.build_testing_index(scan, reader, url, log)
     out_dir.mkdir(parents=True, exist_ok=True)
     sdk_path = out_dir / f"iphoneos-{scan.version}.json"
@@ -66,7 +65,9 @@ def main(argv=None) -> int:
         reader.close()
     if args.report:
         args.report.write_text(json.dumps({"missing": list(result.report.missing),
-                                           "changed": list(result.report.changed)}, indent=1) + "\n")
+                                           "changed": list(result.report.changed),
+                                           "added": list(result.report.added),
+                                           "addedBytes": result.report.added_bytes}, indent=1) + "\n")
     sha = lambda p: hashlib.sha256(p.read_bytes()).hexdigest()  # noqa: E731
     print(json.dumps({"sdk": str(result.sdk_path), "testing": str(result.testing_path),
                       "sdkSha256": sha(result.sdk_path), "testingSha256": sha(result.testing_path),

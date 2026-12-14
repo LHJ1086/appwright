@@ -36,7 +36,9 @@ class BuildAllTests(unittest.TestCase):
     def test_writes_both_indexes_named_by_the_archives_sdk_version(self):
         r = A.build_all(X.BytesReader(self.xip.data), URL, self.prev, self.out)
         self.assertEqual((r.sdk_path.name, r.testing_path.name), ("iphoneos-99.0.json", "iphoneos-99.0-testing.json"))
-        self.assertEqual(r.sdk_path.read_bytes(), B.canonical_bytes(self.prev))
+        self.assertEqual(r.report.added, ("usr/lib/unneeded.dylib",))  # beside indexed files in usr/lib
+        sdk = json.loads(r.sdk_path.read_text())
+        self.assertIn("usr/lib/unneeded.dylib", {e["path"] for e in sdk["entries"]})
         reader = X.BytesReader(self.xip.data)
         testing, _ = B.build_testing_index(B.scan_xip(reader), reader, URL)
         self.assertEqual(r.testing_path.read_bytes(), B.canonical_bytes(testing))
@@ -57,7 +59,9 @@ class BuildAllTests(unittest.TestCase):
             out = io.StringIO()
             with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(out):
                 self.assertEqual(A.main(argv), 0)
-            self.assertEqual(json.loads((tmp / "report.json").read_text()), {"missing": [], "changed": []})
+            self.assertEqual(json.loads((tmp / "report.json").read_text()), {"missing": [], "changed": [],
+                                                                         "added": ["usr/lib/unneeded.dylib"],
+                                                                         "addedBytes": 1500})
             summary = json.loads(out.getvalue())
             self.assertEqual(set(summary), {"sdk", "testing", "sdkSha256", "testingSha256", "sdkVersion"})
             self.assertTrue(Path(summary["sdk"]).exists() and Path(summary["testing"]).exists())

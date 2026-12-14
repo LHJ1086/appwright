@@ -50,9 +50,11 @@ class Fixture(unittest.TestCase):
         self.open_prs = []  # what `gh pr list --state open` returns
         self.fail_on = None  # substring of a command line whose run raises
 
-    def inputs(self, missing=(), changed=(), verify="VERIFY RESULT: pass\n", detect=None, toolchain=OK):
+    def inputs(self, missing=(), changed=(), verify="VERIFY RESULT: pass\n", detect=None, toolchain=OK,
+               added=(), added_bytes=0):
         return O.Inputs(detect=detect or DETECT, sdk_path=self.sdk, testing_path=self.testing,
-                        report={"missing": list(missing), "changed": list(changed)}, verify_log=verify,
+                        report={"missing": list(missing), "changed": list(changed), "added": list(added),
+                                "addedBytes": added_bytes}, verify_log=verify,
                         toolchain=toolchain)
 
     def runner(self, argv, env):
@@ -81,6 +83,32 @@ class ToolchainTests(Fixture):
         res = self.go(**kw)
         pr = next(c for c in res.commands if c[:3] == ("gh", "pr", "create"))
         return pr[pr.index("--title") + 1], "--draft" in pr, res.body
+
+    def test_over_500_files_makes_a_large_addition_draft_even_when_verify_passed(self):
+        title, draft, body = self.title_and_draft(added=[f"a/{i}.h" for i in range(501)], added_bytes=10)
+        self.assertTrue(title.endswith("(large SDK addition)"))
+        self.assertTrue(draft)
+        self.assertIn("Large SDK addition", body)
+        self.assertIn("501", body)
+
+    def test_over_20_mb_makes_a_large_addition_draft(self):
+        title, draft, _ = self.title_and_draft(added=["a/b.h"], added_bytes=20 * 1024 * 1024 + 1)
+        self.assertTrue(title.endswith("(large SDK addition)"))
+        self.assertTrue(draft)
+
+    def test_a_modest_addition_is_not_a_draft(self):
+        title, draft, _ = self.title_and_draft(added=[f"a/{i}.h" for i in range(500)], added_bytes=20 * 1024 * 1024)
+        self.assertNotIn("large", title)
+        self.assertFalse(draft)
+
+    def test_large_addition_combines_with_the_other_draft_reasons(self):
+        title, draft, body = self.title_and_draft(toolchain=NEWER, verify="VERIFY RESULT: fail\n",
+                                                  added=[f"a/{i}.h" for i in range(501)])
+        self.assertIn("(needs toolchain bump)", title)
+        self.assertTrue(title.endswith("(large SDK addition)"))
+        self.assertTrue(draft)
+        self.assertIn("Verification failed", body)
+        self.assertIn("release candidate", body)  # DETECT is an RC
 
     def test_newer_sdk_compiler_makes_a_titled_draft_even_when_verify_passed(self):
         title, draft, body = self.title_and_draft(toolchain=NEWER)
@@ -171,8 +199,25 @@ class BodyTests(Fixture):
         self.assertNotIn("\x1b", body)
         self.assertEqual(body.count("```") % 2, 0)
 
+    def test_added_files_get_a_section_with_count_bytes_and_a_list(self):
+        body = O.render_body(self.inputs(added=["usr/include/os/recursive_lock.h"], added_bytes=2048), verified=True)
+        self.assertIn("Added files (1)", body)
+        self.assertIn("2,048 bytes", body)
+        self.assertIn("usr/include/os/recursive_lock.h", body)
+        self.assertNotIn("No missing, changed or added files", body)
+
+    def test_the_added_list_stops_at_50_with_a_count_of_the_rest(self):
+        added = [f"usr/include/os/f{i:03}.h" for i in range(120)]
+        body = O.render_body(self.inputs(added=added, added_bytes=1000), verified=True)
+        self.assertIn("usr/include/os/f049.h", body)
+        self.assertNotIn("usr/include/os/f050.h", body)
+        self.assertIn("and 70 more", body)
+
+    def test_no_additions_means_no_added_section(self):
+        self.assertNotIn("Added files", O.render_body(self.inputs(), verified=True))
+
     def test_an_empty_report_says_so(self):
-        self.assertIn("No missing or changed files", O.render_body(self.inputs(), verified=True))
+        self.assertIn("No missing, changed or added files", O.render_body(self.inputs(), verified=True))
 
 
 class VerifyLogTests(unittest.TestCase):

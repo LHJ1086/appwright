@@ -315,6 +315,15 @@ def with_additions(report: Report, index: dict, added: Plan) -> Report:
     return replace(report, added=tuple(sorted(names)), added_bytes=size)
 
 
+def build_sdk_from_index(scan: Scan, reader: X.RangeReader, url: str, prev: dict,
+                         log: Callable[[str], None] = lambda _m: None) -> tuple[dict, Report]:
+    """The SDK index for a new archive: the previous index's entry set plus the archive's additions."""
+    plan, expected = plan_from_index(prev)
+    extra = plan_additions(scan, plan)
+    index, report = build_component(scan, reader, url, plan + extra, expected, log=log)
+    return index, with_additions(report, index, extra)
+
+
 def scan_xip(reader: X.RangeReader, workers: int = 1, log: Callable[[str], None] = lambda _m: None) -> Scan:
     content = X.read_xar_files(reader).get("Content")
     if content is None:
@@ -446,11 +455,10 @@ def main(argv=None) -> int:
                 slice_dir = Path(args.slice_dir)
                 plan, expected = walk_slice(slice_dir, DEFAULT_EXCLUDE), Expected.from_slice(slice_dir)
             else:
-                plan, expected = plan_from_index(json.loads(Path(args.from_index).read_text()))
+                plan = expected = None
             if args.from_index:
-                extra = plan_additions(scan, plan)
-                index, report = build_component(scan, reader, args.url, plan + extra, expected, log=log)
-                report = with_additions(report, index, extra)
+                index, report = build_sdk_from_index(scan, reader, args.url,
+                                                     json.loads(Path(args.from_index).read_text()), log)
             else:
                 index, report = build_component(scan, reader, args.url, plan, expected, log=log)
     except (IndexError_, X.FormatError, H.AuthError) as e:
