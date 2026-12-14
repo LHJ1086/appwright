@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Ensure Ruby >= 3.2 (and its bundler) leads PATH for later steps. The Ghast image's system Ruby is 2.6,
-# so we fall back to Homebrew's keg-only ruby, installing it when absent.
+# so we fall back to Homebrew's keg-only ruby@3.4 (Bundler 2.5-compatible; plain `ruby` is 4.x), installing it when absent.
 set -euo pipefail
 
 MIN_RUBY="3.2"
+FORMULA="ruby@3.4"
 
 ruby_ok() { # $1 = ruby executable
   "$1" -e 'exit(Gem::Version.new(RUBY_VERSION) >= Gem::Version.new(ARGV[0]) ? 0 : 1)' "$MIN_RUBY" > /dev/null 2>&1
@@ -12,7 +13,7 @@ ruby_ok() { # $1 = ruby executable
 keg_ruby() {
   local prefix candidate
   prefix="$(brew --prefix 2> /dev/null || true)"
-  for candidate in "${prefix:+$prefix/opt/ruby/bin/ruby}" /opt/homebrew/opt/ruby/bin/ruby; do
+  for candidate in "${prefix:+$prefix/opt/$FORMULA/bin/ruby}" "/opt/homebrew/opt/$FORMULA/bin/ruby"; do
     if [ -n "$candidate" ] && [ -x "$candidate" ] && ruby_ok "$candidate"; then
       echo "$candidate"
       return 0
@@ -22,9 +23,9 @@ keg_ruby() {
 }
 
 install_keg() {
-  HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install ruby && return 0
-  echo "brew install ruby failed; retrying once with auto-update (formula index may be stale)" >&2
-  HOMEBREW_NO_INSTALL_CLEANUP=1 brew install ruby
+  HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install "$FORMULA" && return 0
+  echo "brew install $FORMULA failed; retrying once with auto-update (formula index may be stale)" >&2
+  HOMEBREW_NO_INSTALL_CLEANUP=1 brew install "$FORMULA"
 }
 
 if command -v ruby > /dev/null 2>&1 && ruby_ok "$(command -v ruby)"; then
