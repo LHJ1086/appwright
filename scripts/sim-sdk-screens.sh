@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# iOS SDK screenshots via the `-settings-demo sdk-*` scenes (see SettingsDemoScenario): the first-launch sheet, an out
-# of date SDK, a download and a paused one, three failures, the installed screen and its Signing & Runtime row, each in
+# iOS SDK screenshots (a fake 27.3 and 27.1 beside the real 27.2 in the list scenes) via the `-settings-demo sdk-*` scenes (see SettingsDemoScenario): the first-launch sheet, an out
+# of date SDK, a download and a paused one, three failures, the installed screen and its Signing & Runtime row, the version list, and the delete confirmation (used by projects / the default), each in
 # light, dark and light at AX5 text. The SDK model is in memory, so nothing downloads.
 # Writes work/dist/screens/sdk-<scene>-{light,dark,ax5}.png (or $SHOTS_DIR) and one contact sheet per scene,
 # sdk-<scene>-sheet.png, with ImageMagick's montage.
@@ -9,7 +9,7 @@
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 SCENES=(sdk-missing sdk-outdated sdk-downloading sdk-paused sdk-error-session sdk-error-storage sdk-error-import
-        sdk-installed sdk-installed-row sdk-missing-row)
+        sdk-installed sdk-installed-row sdk-missing-row sdk-list sdk-delete-used sdk-delete-default)
 # Plus the editor without the SDK (Run off, "Get the iOS SDK" strip) as settings-sdk-project-notice-*.png, unless scenes are named.
 NOTICE=1
 if [ $# -gt 0 ]; then  # sdk-project-notice may be named alongside settings scenes

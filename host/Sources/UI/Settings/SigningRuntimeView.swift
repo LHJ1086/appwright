@@ -157,13 +157,13 @@ struct SigningRuntimeView: View {
     private var sdkSection: some View {
         Section {
             NavigationLink(value: SettingsDestination.iosSDK) {
-                SettingsRow(icon: .iosSDK, title: "iOS SDK", status: sdk.currentModel.rowStatus)
+                SettingsRow(icon: .iosSDK, title: "iOS SDKs", status: sdk.rowStatus)
             }
             .id(Self.sdkRowID)
         } header: {
             Text("Building")
         } footer: {
-            Text("Appwright builds your apps with Apple's iOS SDK, which you get from Apple with your Apple ID.")
+            Text("Appwright builds your apps with Apple's iOS SDKs, which you get from Apple with your Apple ID.")
         }
     }
 
