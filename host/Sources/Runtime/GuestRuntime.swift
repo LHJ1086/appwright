@@ -56,7 +56,7 @@ protocol GuestRuntime: AnyObject {
     /// What the launch record says ran the guest.
     var kind: GuestLaunchRecord.Runtime { get }
     /// Safe off the main actor: it reads the p12 with OpenSSL and touches no shared state.
-    nonisolated func teamId(for certificate: ImportedCertificate) -> String?
+    nonisolated func readSigner(_ certificate: ImportedCertificate) -> SignerRead
     /// LiveContainer's patch + ZSign signing (`patchExecAndSignIfNeed`), then `checkCodeSignature`.
     func sign(_ guest: InstalledGuest, force: Bool) async -> GuestSignOutcome
     /// Starts the guest in LiveProcess; the returned controller shows its scene. Replaces any previous guest.
@@ -157,7 +157,7 @@ final class StubGuestRuntime: GuestRuntime {
     var requiresCertificate: Bool
     var signOutcome: GuestSignOutcome
     var kind: GuestLaunchRecord.Runtime { .stub }
-    nonisolated func teamId(for certificate: ImportedCertificate) -> String? { nil }
+    nonisolated func readSigner(_ certificate: ImportedCertificate) -> SignerRead { .unreadable }
 
     func sign(_ guest: InstalledGuest, force: Bool) async -> GuestSignOutcome { signOutcome }
 

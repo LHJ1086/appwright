@@ -14,7 +14,7 @@ import Foundation
         func save(_ certificate: ImportedCertificate) throws { current = certificate }
     }
 
-    static let goodPassword = "right"
+    static let goodPassword = "s3cret-pw"
     static let teamId = "TEAM123456"
     let oldIdentity = ImportedCertificate(p12: Data("old-p12".utf8), password: "old")
     let clock = TestClock()
@@ -117,7 +117,7 @@ import Foundation
 
     @Test func rejectionMessagesCarryNoCertificateMaterial() throws {
         let rejections: [CertificateImportRejection] = [
-            .openP12, .teamId, .decode(.invalidBase64), .saveFailed, .notP12, .fileTooLarge,
+            .openP12, .wrongPassword, .signerUnavailable, .teamId, .decode(.invalidBase64), .saveFailed, .notP12, .fileTooLarge,
         ]
         for rejection in rejections {
             let message = try #require(rejection.errorDescription)
