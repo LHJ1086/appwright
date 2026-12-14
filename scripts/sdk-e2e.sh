@@ -16,7 +16,7 @@ REPO="$(cd "$(dirname "$0")/.." && pwd)"
 MAIN="${MAIN_CHECKOUT:-$HOME/.leo/agents/ondevice-swift}"
 XIP="${1:-$MAIN/downloads/Xcode_27.2.xip}"
 SLICE="${2:-$MAIN/work/dist/slice/iphoneos}"
-INDEX="$REPO/scripts/sdk-index/iphoneos-27.2.json"
+INDEX="$REPO/scripts/sdk-index/$(python3 -I "$REPO/scripts/sdk-index/pins.py" read iphoneos resourceName).json"
 OUT="${OUT:-$(mktemp -d "${TMPDIR:-/tmp}/sdk-e2e.XXXXXX")}"
 STATS="$OUT/.server-stats.json"
 [ -r "$XIP" ] || { echo "error: no .xip at $XIP" >&2; exit 2; }

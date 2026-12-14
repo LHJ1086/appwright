@@ -133,18 +133,22 @@ import Testing
         #expect(runs.flatMap(\.files).map(\.path).sorted() == index.files.map(\.path).sorted())
     }
 
-    @Test func theCommitted272IndexMatchesItsPinAndValidates() async throws {
+    /// Whatever version is pinned: its committed index hashes to the pin and validates. Version-specific
+    /// counts live in scripts/sdk-index/test_regression_272.py, so a version bump edits no Swift test.
+    @Test func theCommittedIndexMatchesItsPinAndValidates() async throws {
         let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../../..").standardized
-        let url = repo.appendingPathComponent("scripts/sdk-index/iphoneos-27.2.json")
+        let url = repo.appendingPathComponent("scripts/sdk-index/\(SDKCatalog.iphoneos.resourceName).json")
         let index = try await SDKIndexLoader(bundled: FileIndexSource(url: url), remote: nil, pin: SDKCatalog.iphoneos).load()
-        #expect(index.totals.files == 3255)
-        #expect(index.runs.count == 61)
+        #expect(index.sdkVersion == SDKCatalog.iphoneos.sdkVersion)
+        #expect(index.files.count == index.totals.files)
+        #expect(!index.files.isEmpty && !index.runs.isEmpty)
     }
 
-    @Test func pinsThe272Index() throws {
+    @Test func theIphoneosPinIsWellFormed() throws {
         let pin = try #require(SDKCatalog.pin(for: "iphoneos"))
-        #expect(pin.sdkVersion == "27.2")
-        #expect(pin.indexSHA256.count == 64)
+        #expect(pin == SDKCatalog.iphoneos)
+        #expect(pin.resourceName == "iphoneos-\(pin.sdkVersion)")
+        #expect(pin.indexSHA256.count == 64 && pin.indexSHA256.allSatisfy(\.isHexDigit))
         #expect(SDKCatalog.remoteIndexURL == nil)
     }
 }
