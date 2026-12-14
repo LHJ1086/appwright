@@ -24,7 +24,10 @@
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 [ $# -gt 0 ] || { echo "usage: with-apple-cookie <command> [args…]" >&2; exit 2; }
-export PATH="$HOME/.rbenv/shims:$PATH" FASTLANE_SKIP_UPDATE_CHECK=1
+# Dionysus keeps its Ruby in rbenv; CI VMs have none. In CI, BUNDLE_PATH/BUNDLE_FROZEN come from fastlane_fetch.sh
+# (via $GITHUB_ENV) and are inherited here, so `bundle exec` uses the same gems the install step put in place.
+[ ! -d "$HOME/.rbenv/shims" ] || export PATH="$HOME/.rbenv/shims:$PATH"
+export FASTLANE_SKIP_UPDATE_CHECK=1
 
 if [ -z "${WITH_APPLE_COOKIE_INNER:-}" ]; then
   BLACKPAW_FASTLANE_PATH="$(ruby "$HERE/fastlane_checkout.rb" verify)" || exit 1  # before any secret is loaded
