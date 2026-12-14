@@ -2,7 +2,7 @@
 """Open the PR that adds a new SDK index (and Testing index) to the public repo.
 
 usage: open_pr.py --detect <json> --sdk-index <json> --testing-index <json> --report <json> --verify-log <file>
-                  [--dry-run] [--repo OWNER/NAME] [--scratch-root DIR]
+                  [--dry-run] [--repo OWNER/NAME] [--scratch-root DIR] [--base REF]
 
 Makes a scratch worktree at origin/main on branch sdk-index/<ref>, copies in the index files, moves the SDK
 pin with pins.py, commits, pushes and runs `gh pr create` (a draft when verification failed, with the log tail
@@ -143,7 +143,8 @@ def _differs_from_main(inputs: Inputs, read_main: Callable[[str], Optional[bytes
     return pins.read_pins_text(main_catalog)["iphoneos"] != want
 
 
-def plan_commands(inputs: Inputs, repo_root: Path, scratch: Path, repo: str, draft: bool, body_file: Path) -> list[Command]:
+def plan_commands(inputs: Inputs, repo_root: Path, scratch: Path, repo: str, draft: bool, body_file: Path,
+                  base: str = BASE) -> list[Command]:
     d = inputs.detect
     ref, branch = d["ref"], f"sdk-index/{d['ref']}"
     sdk_name, testing_name = file_names(d)
@@ -154,7 +155,7 @@ def plan_commands(inputs: Inputs, repo_root: Path, scratch: Path, repo: str, dra
           "--body-file", str(body_file)]
     return [
         ["git", "-C", str(repo_root), "fetch", "origin", "main"],
-        ["git", "-C", str(repo_root), "worktree", "add", "-b", branch, str(scratch), BASE],
+        ["git", "-C", str(repo_root), "worktree", "add", "-b", branch, str(scratch), base],
         ["cp", str(inputs.sdk_path), str(index_dir / sdk_name)],
         ["cp", str(inputs.testing_path), str(index_dir / testing_name)],
         ["python3", "-I", str(index_dir / "pins.py"), "update", "iphoneos", "--sdk-version", d["sdkVersion"],
@@ -186,20 +187,20 @@ def real_runner(token: str) -> Callable[[Command, Mapping], None]:
 
 def run(inputs: Inputs, *, dry_run: bool, runner: Callable[[Command, Mapping], None], repo_root: Path,
         read_main: Callable[[str], Optional[bytes]], main_catalog: str, scratch_root: Path, env: Mapping,
-        out: Callable[[str], None], repo: str = DEFAULT_REPO) -> Result:
+        out: Callable[[str], None], repo: str = DEFAULT_REPO, base: str = BASE) -> Result:
     d = inputs.detect
     sdk_version = json.loads(inputs.sdk_path.read_bytes())["sdkVersion"]
     if sdk_version != d["sdkVersion"]:
         raise OpenPRError(f"detect sdkVersion {d['sdkVersion']} does not match the index's {sdk_version}")
     if not _differs_from_main(inputs, read_main, main_catalog):
-        out(f"reproduces: the Xcode {d['xcodeVersion']} indexes and pin are identical to {BASE}; no PR")
+        out(f"reproduces: the Xcode {d['xcodeVersion']} indexes and pin are identical to {base}; no PR")
         return Result("reproduces")
     verified = verify_passed(inputs.verify_log)
     has_testing_pin = pins.read_pins_text(main_catalog)["testing"] is not None
     body = render_body(inputs, verified, has_testing_pin)
     scratch = scratch_root / f"sdk-index-{d['ref']}"
     body_file = scratch_root / f"sdk-index-{d['ref']}.body.md"
-    commands = plan_commands(inputs, repo_root, scratch, repo, draft=not verified, body_file=body_file)
+    commands = plan_commands(inputs, repo_root, scratch, repo, draft=not verified, body_file=body_file, base=base)
     if dry_run:
         out("== PR body ==\n" + body + "== commands (not run) ==\n" + "\n".join(" ".join(c) for c in commands))
         return Result("dry-run", tuple(tuple(c) for c in commands), body)
@@ -225,6 +226,7 @@ def main(argv=None) -> int:
     ap.add_argument("--verify-log", required=True, type=Path)
     ap.add_argument("--repo", default=DEFAULT_REPO)
     ap.add_argument("--scratch-root", type=Path, default=Path(os.environ.get("TMPDIR", "/tmp")))
+    ap.add_argument("--base", default=BASE, help="ref the PR branches from and is compared with (default origin/main)")
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args(argv)
     repo_root = Path(__file__).resolve().parents[2]
@@ -234,20 +236,20 @@ def main(argv=None) -> int:
         if not inputs.detect:
             print("nothing to do: no new release")
             return 0
-        catalog = subprocess.run(["git", "-C", str(repo_root), "show", f"{BASE}:{CATALOG_PATH}"],
+        catalog = subprocess.run(["git", "-C", str(repo_root), "show", f"{args.base}:{CATALOG_PATH}"],
                                  capture_output=True, text=True, check=True).stdout
         token = os.environ.get("GH_TOKEN", "")
         run(inputs, dry_run=args.dry_run, runner=real_runner(token), repo_root=repo_root,
-            read_main=lambda rel: _read_main_at(repo_root, rel), main_catalog=catalog,
-            scratch_root=args.scratch_root, env=os.environ, out=print, repo=args.repo)
+            read_main=lambda rel: _read_main_at(repo_root, args.base, rel), main_catalog=catalog,
+            scratch_root=args.scratch_root, env=os.environ, out=print, repo=args.repo, base=args.base)
     except (OpenPRError, pins.PinError, subprocess.CalledProcessError, OSError, ValueError, KeyError) as e:
         print(f"error: {_scrub(str(e), os.environ.get('GH_TOKEN', ''))}", file=sys.stderr)
         return 1
     return 0
 
 
-def _read_main_at(repo_root: Path, rel: str) -> Optional[bytes]:
-    out = subprocess.run(["git", "-C", str(repo_root), "show", f"{BASE}:{rel}"], capture_output=True, check=False)
+def _read_main_at(repo_root: Path, base: str, rel: str) -> Optional[bytes]:
+    out = subprocess.run(["git", "-C", str(repo_root), "show", f"{base}:{rel}"], capture_output=True, check=False)
     return out.stdout if out.returncode == 0 else None
 
 
