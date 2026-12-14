@@ -46,7 +46,7 @@ class Fixture(unittest.TestCase):
         self.main_files = {}
         self.commit_count = "1"
         self.changed_paths = [f"{O.INDEX_DIR}/iphoneos-27.3.json", f"{O.INDEX_DIR}/iphoneos-27.3-testing.json",
-                              O.CATALOG_PATH]
+                              f"{O.INDEX_DIR}/iphoneos-27.3-paths.txt", O.CATALOG_PATH]
         self.open_prs = []  # what `gh pr list --state open` returns
         self.fail_on = None  # substring of a command line whose run raises
 
@@ -328,6 +328,13 @@ class PushGuardTests(Fixture):
         with self.assertRaisesRegex(O.OpenPRError, "build-device-ipa.sh"):
             self.go(dry_run=False, env=REAL)
         self.assertFalse(self.pushed())
+
+    def test_the_new_paths_listing_is_copied_committed_and_allowed(self):
+        res = self.go()
+        flat = [" ".join(c) for c in res.commands]
+        self.assertTrue(any(l.startswith("cp ") and l.endswith(f"{O.INDEX_DIR}/iphoneos-27.3-paths.txt") for l in flat))
+        add = next(l for l in flat if " add -- " in l)
+        self.assertIn(f"{O.INDEX_DIR}/iphoneos-27.3-paths.txt", add)
 
     def test_an_empty_diff_aborts(self):
         self.changed_paths = []

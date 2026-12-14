@@ -264,7 +264,8 @@ def plan_commands(inputs: Inputs, repo_root: Path, scratch: Path, repo: str, dra
     git = ["git", "-C", str(repo_root)]
     pr = ["gh", "pr", "create", "--repo", repo, "--base", "main", "--head", branch, "--title", title,
           "--body-file", str(body_file)]
-    paths = (f"{INDEX_DIR}/{sdk_name}", f"{INDEX_DIR}/{testing_name}", CATALOG_PATH)
+    listing_name = sdk_name.removesuffix(".json") + "-paths.txt"
+    paths = (f"{INDEX_DIR}/{sdk_name}", f"{INDEX_DIR}/{testing_name}", f"{INDEX_DIR}/{listing_name}", CATALOG_PATH)
     remove_worktree = [*git, "worktree", "remove", "--force", str(scratch)]
     return Plan(
         stale=(remove_worktree, ["rm", "-rf", str(scratch)], [*git, "worktree", "prune"],
@@ -274,6 +275,7 @@ def plan_commands(inputs: Inputs, repo_root: Path, scratch: Path, repo: str, dra
             [*git, "worktree", "add", "-b", branch, str(scratch), base],
             ["cp", str(inputs.sdk_path), str(index_dir / sdk_name)],
             ["cp", str(inputs.testing_path), str(index_dir / testing_name)],
+            ["cp", str(inputs.sdk_path.with_name(listing_name)), str(index_dir / listing_name)],
             ["python3", "-I", str(index_dir / "pins.py"), "update", "iphoneos", "--sdk-version", d["sdkVersion"],
              "--sha256", sha, "--resource-name", sdk_name.removesuffix(".json"), "--file", str(catalog)],
             ["git", "-C", str(scratch), "add", "--", *paths],

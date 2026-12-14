@@ -2,7 +2,7 @@
 """Build the SDK index (format 1) for one Xcode .xip: where each slice file sits in the archive.
 
 usage: build_sdk_index.py --xip <local .xip or https URL> --url <download url> --out <json>
-           [--component sdk|testing] (--slice-dir <dir> | --from-index <previous index json>) [--report <json>] [--workers 8]
+           [--component sdk|testing] (--slice-dir <dir> | --from-index <previous index json>) [--prev-paths <txt> [--paths-out <txt>] --report <json>] [--workers 8]
 
 The slice dir defines the entry set: every file, dir and symlink under it (lstat, so
 the slice's own symlinks stay symlinks). Each file is found in the archive by walking
@@ -14,8 +14,8 @@ sha256 is printed and is what the app pins. See docs/sdk-index-format.md.
 --from-index takes the entry set from a previous index instead (the next Xcode release has no
 slice yet). There is no reference copy then, so a file the new archive lacks is left out and a
 file whose hash differs is kept; both are listed (paths only) in --report. The SDK entry set also gains additions: files and symlinks
-the new archive has under the SDK root that the previous index lacks, when their parent directory already
-holds an indexed file (a file in a brand-new directory is not added). They are listed in --report as "added".
+the new archive has under the SDK root that the previous release's paths listing (--prev-paths) lacks, when
+their parent directory already holds an indexed file (a file in a brand-new directory is not added). They are listed in --report as "added".
 
 --component testing builds the second index, for Swift Testing: the files under
 iPhoneOS.platform/Developer that components.TESTING_GLOBS select. Its sdkPrefix is that
@@ -289,17 +289,40 @@ def plan_from_index(prev: dict) -> tuple[Plan, Expected]:
     return plan, Expected(digests.get, False)
 
 
-def plan_additions(scan: "Scan", plan: Plan) -> Plan:
-    """Files and symlinks under the SDK root that the previous index lacks, whose parent directory already
-    holds an indexed file or symlink. A file in a brand-new directory is not added. Sorted by path."""
+def sdk_entries(scan: "Scan") -> dict[str, X.Entry]:
+    """Regular files and symlinks under the SDK root, keyed by root-relative path (the index's path form)."""
+    start = len(scan.prefix) + 1
+    return {name[start:]: e for name, e in scan.entries.items()
+            if name.startswith(scan.prefix + "/") and e.kind in (X.S_IFREG, X.S_IFLNK)}
+
+
+def sdk_paths(scan: "Scan") -> list[str]:
+    """The paths listing of this release: every SDK-root file and symlink path, sorted."""
+    return sorted(sdk_entries(scan))
+
+
+def write_paths_listing(path: Path, paths) -> None:
+    Path(path).write_text("".join(f"{p}\n" for p in sorted(paths)))
+
+
+def read_paths_listing(path: Path) -> set[str]:
+    try:
+        text = Path(path).read_text()
+    except FileNotFoundError:
+        raise IndexError_(f"paths listing not found: {path} (each release commits its own "
+                          "iphoneos-<version>-paths.txt; additions can't be judged without the previous one)")
+    return {line for line in text.split("\n") if line}
+
+
+def plan_additions(scan: "Scan", plan: Plan, prev_paths: set[str]) -> Plan:
+    """Files and symlinks under the SDK root that the previous SDK did not have (`prev_paths`), that the
+    previous index lacks, and whose parent directory already holds an indexed file or symlink. A file in a
+    brand-new directory is not added. Sorted by path."""
     have = {rel for rel, _, _ in plan}
     parents = {posixpath.dirname(rel) for rel, kind, _ in plan if kind in ("file", "symlink")}
-    start, added = len(scan.prefix) + 1, []
-    for name, e in scan.entries.items():
-        if not name.startswith(scan.prefix + "/") or e.kind not in (X.S_IFREG, X.S_IFLNK):
-            continue
-        rel = name[start:]
-        if rel in have or posixpath.dirname(rel) not in parents:
+    added = []
+    for rel, e in sdk_entries(scan).items():
+        if rel in have or rel in prev_paths or posixpath.dirname(rel) not in parents:
             continue
         try:
             check_rel_path(rel)
@@ -315,11 +338,11 @@ def with_additions(report: Report, index: dict, added: Plan) -> Report:
     return replace(report, added=tuple(sorted(names)), added_bytes=size)
 
 
-def build_sdk_from_index(scan: Scan, reader: X.RangeReader, url: str, prev: dict,
+def build_sdk_from_index(scan: Scan, reader: X.RangeReader, url: str, prev: dict, prev_paths: set[str],
                          log: Callable[[str], None] = lambda _m: None) -> tuple[dict, Report]:
     """The SDK index for a new archive: the previous index's entry set plus the archive's additions."""
     plan, expected = plan_from_index(prev)
-    extra = plan_additions(scan, plan)
+    extra = plan_additions(scan, plan, prev_paths)
     index, report = build_component(scan, reader, url, plan + extra, expected, log=log)
     return index, with_additions(report, index, extra)
 
@@ -433,12 +456,16 @@ def main(argv=None) -> int:
     src = ap.add_mutually_exclusive_group()
     src.add_argument("--slice-dir")
     src.add_argument("--from-index", help="previous index JSON: reuse its entry set instead of a slice")
+    ap.add_argument("--prev-paths", help="the previous release's iphoneos-<v>-paths.txt (needed with --from-index)")
+    ap.add_argument("--paths-out", help="write this archive's paths listing (iphoneos-<v>-paths.txt) here")
     ap.add_argument("--report", help="write {missing, changed} paths (JSON); never content")
     ap.add_argument("--out", required=True)
     ap.add_argument("--workers", type=int, default=8)
     args = ap.parse_args(argv)
     if args.component == "sdk" and not (args.slice_dir or args.from_index):
         ap.error("--component sdk needs --slice-dir or --from-index")
+    if args.from_index and not args.prev_paths:
+        ap.error("--from-index needs --prev-paths (the previous release's paths listing)")
     if args.component == "testing" and (args.slice_dir or args.from_index):
         ap.error("--component testing selects its files by glob; drop --slice-dir/--from-index")
 
@@ -458,7 +485,8 @@ def main(argv=None) -> int:
                 plan = expected = None
             if args.from_index:
                 index, report = build_sdk_from_index(scan, reader, args.url,
-                                                     json.loads(Path(args.from_index).read_text()), log)
+                                                     json.loads(Path(args.from_index).read_text()),
+                                                     read_paths_listing(Path(args.prev_paths)), log)
             else:
                 index, report = build_component(scan, reader, args.url, plan, expected, log=log)
     except (IndexError_, X.FormatError, H.AuthError) as e:
@@ -466,6 +494,8 @@ def main(argv=None) -> int:
         return 1
     finally:
         reader.close()
+    if args.paths_out:
+        write_paths_listing(Path(args.paths_out), sdk_paths(scan))
     data = canonical_bytes(index)
     Path(args.out).write_bytes(data)
     if args.report:
