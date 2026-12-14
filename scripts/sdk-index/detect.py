@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import subprocess
 import sys
 import urllib.request
@@ -61,14 +62,22 @@ class Candidate:
         return (version_tuple(self.sdk_version), version_tuple(self.xcode_version), KIND_RANK[self.kind], self.rc_number)
 
 
+VERSION_RE = re.compile(r"\d+(\.\d+)*", re.ASCII)
+BUILD_RE = re.compile(r"[0-9A-Za-z]{1,16}", re.ASCII)
+
+
 def version_tuple(v: str) -> tuple[int, ...]:
+    """ASCII dotted digits only: int() alone would accept signs, spaces, underscores and non-ASCII digits."""
+    if not isinstance(v, str) or not VERSION_RE.fullmatch(v):
+        raise ValueError("not a dotted version")
     return tuple(int(p) for p in v.split("."))
 
 
 def _check_url(url: str) -> str:
     parts = urlsplit(url)
     if (parts.scheme != "https" or parts.hostname != DOWNLOAD_HOST or parts.username or parts.password
-            or parts.port not in (None, 443) or not parts.path.endswith(".xip")):
+            or parts.port not in (None, 443) or parts.query or parts.fragment or "?" in url or "#" in url
+            or not parts.path.endswith(".xip")):
         raise ValueError(f"not an https {DOWNLOAD_HOST} .xip URL")
     return url
 
@@ -82,8 +91,10 @@ def parse_row(raw) -> Optional[Candidate]:
         url = raw["links"]["download"]["url"]
         version_tuple(number)
         version_tuple(sdk)
-        if not isinstance(release, dict) or not isinstance(build, str) or not isinstance(url, str):
+        if not isinstance(release, dict) or not isinstance(url, str):
             raise TypeError("unexpected field types")
+        if not isinstance(build, str) or not BUILD_RE.fullmatch(build):
+            raise ValueError("unexpected build")
     except (KeyError, IndexError, TypeError, ValueError, AttributeError) as e:
         raise ValueError(f"malformed row ({type(e).__name__})") from None
     if any(k in release for k in FINAL_KINDS):

@@ -168,6 +168,19 @@ class Redirects(CookieEnvMixin, unittest.TestCase):
         self.assertEqual(r.read_range(4, 8), data[4:12])
         self.assertEqual(seen, [("127.0.0.1", True), ("localhost", False)])
 
+    def test_a_redirect_never_downgrades_https_to_http(self):
+        with self.assertRaisesRegex(X.FormatError, "downgrade"):
+            H.redirect_target("https://download.example.test/a", "http://download.example.test/b")
+
+    def test_a_redirect_may_not_leave_http_and_https(self):
+        with self.assertRaisesRegex(X.FormatError, "scheme"):
+            H.redirect_target("https://download.example.test/a", "ftp://download.example.test/b")
+
+    def test_a_relative_or_https_redirect_is_followed(self):
+        self.assertEqual(H.redirect_target("https://h.example.test/a/b", "/c"), "https://h.example.test/c")
+        self.assertEqual(H.redirect_target("https://h.example.test/a", "https://cdn.example.test/z"),
+                         "https://cdn.example.test/z")
+
     def test_a_redirect_loop_gives_up(self):
         def respond(h):
             h.send_response(302)

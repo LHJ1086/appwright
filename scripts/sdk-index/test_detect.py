@@ -30,6 +30,31 @@ def detect(rows=ROWS, pinned="27.2", include_rc=False, has_pr=lambda ref: False,
                     log=log or (lambda _m: None), force_version=version)
 
 
+class UntrustedFieldTests(unittest.TestCase):
+    """Feed fields end up in a branch name, a PR body and a download URL: only plain shapes get through."""
+
+    def bad(self, **kw):
+        r = row(kw.get("number", "27.3"), kw.get("build", "27C47"), {"release": True}, sdk=kw.get("sdk"), url=kw.get("url"))
+        with self.assertRaises(ValueError):
+            D.parse_row(r)
+
+    def test_a_build_must_be_short_and_alphanumeric(self):
+        for build in ("27C47; rm -rf", "27C47\n", "", "A" * 17, "27 C47", "27C47/../x", "２７C"):
+            self.bad(build=build)
+        self.assertEqual(D.parse_row(row("27.3", "27C47", {"release": True})).xcode_build, "27C47")
+
+    def test_versions_are_ascii_dotted_numbers(self):
+        for v in ("27.3 ", " 27.3", "+27.3", "27.-3", "２７.３", "27..3", "27.", "", "27.3-rc1", "1_0"):
+            self.bad(number=v)
+            if v:  # the row() helper reads an empty sdk as "same as the Xcode version"
+                self.bad(sdk=v)
+
+    def test_a_url_has_no_query_fragment_or_userinfo(self):
+        for suffix in ("?x=1", "#frag", "?"):
+            self.bad(url=f"{APPLE}/Xcode_27.3/Xcode_27.3.xip{suffix}")
+        self.bad(url="https://user@download.developer.apple.com/Developer_Tools/Xcode_27.3/Xcode_27.3.xip")
+
+
 class DetectTests(unittest.TestCase):
     def test_the_fixture_is_a_dated_real_capture(self):
         self.assertRegex(FIXTURE["capturedAt"], r"^\d{4}-\d{2}-\d{2}$")

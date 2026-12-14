@@ -32,6 +32,17 @@ class AuthError(Exception):
     """The server refused the cookie (401/403), or there is no usable cookie."""
 
 
+def redirect_target(current: str, location: str) -> str:
+    """The absolute URL a redirect points at. Only http(s), and never https -> http."""
+    target = urljoin(current, location)
+    scheme, was = urlsplit(target).scheme, urlsplit(current).scheme
+    if scheme not in ("http", "https"):
+        raise X.FormatError(f"redirect to an unsupported scheme {scheme!r}")
+    if was == "https" and scheme != "https":
+        raise X.FormatError("redirect would downgrade https to http")
+    return target
+
+
 class _Transient(Exception):
     """A 5xx or a connection failure: worth another attempt."""
 
@@ -129,7 +140,7 @@ class HTTPRangeReader:
                     loc = resp.getheader("Location")
                     if not loc:
                         raise X.FormatError(f"redirect without Location from {_where(parts)}")
-                    url = urljoin(url, loc)
+                    url = redirect_target(url, loc)
                     continue
                 self._check_headers(resp, parts, start, end)  # before any body byte is read
                 body = resp.read(end - start + 1)
