@@ -62,8 +62,13 @@ other items are `Twilio` (restricted key; `refresh_session` reads it through bla
 `BP_OP_VAULT`/`APPLE_ITEM`/`TWILIO_ITEM`/`FASTLANE_USER`/`SMS_NUMBER` settings, so no library change) and
 `GitHub Personal Access Token` (field `credential`; the PR script). Proven: see the Phase 0 result.
 
-**Detect:** read `https://xcodereleases.com/data.json`; take the newest final release (RCs
-optional via flag) whose version is newer than the pinned one and has no open PR.
+**Detect:** read `https://xcodereleases.com/data.json`; take the newest release whose iOS SDK is
+newer than the pinned one and which has no PR yet on branch `sdk-index/<ref>`. Final releases and release
+candidates both count by default (scheduled runs always; a manual run can turn RCs off with `include_rc`);
+betas never do. The pinned release is identified by the `xcodeBuild` in the pinned index file, so a pinned RC
+is superseded by the final of its version (same SDK, different build) and by a later RC of it, and a pinned
+final never moves back to an RC. The RC and its final use different branches (`sdk-index/27.3-rc1`,
+`sdk-index/27.3`) and so get separate PRs; RC PRs are titled and labelled "release candidate".
 
 **Build:** stream the .xip over HTTP range requests (new `HTTPRangeReader` for
 `build_sdk_index.py`; nothing written to disk except the output JSON).
