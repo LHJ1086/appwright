@@ -90,34 +90,40 @@ to Leo Chat and stops; the job never retries in a loop.
 
 ## Phase 0 result (2026-12-13)
 
-**NO-GO for both targets (release Xcode 27.2 and beta/RC): the blackpaw-fastlane Apple ID session cannot
-authorize downloads from `download.developer.apple.com`.** Probe: `scripts/sdk-index/probe_xip_auth.rb`.
+**GO for both targets, with the existing `FASTLANE_SESSION` and no extra SMS login.** Probe:
+`scripts/sdk-index/probe_xip_auth.rb` (run under `op run` with the session as an `op://` reference).
 
-What was tried (Apple requests: 3 probe runs x 2, plus 2 spaceship logins):
-1. **Stored session** (`FASTLANE_SESSION`, 5 days old, `dqsid` expired): mint call
-   `developerservices2.apple.com/services/download?path=...` (the xcodes `ADCDownloadAuth` step) returned
-   HTTP 403 with no `Set-Cookie`; a direct ranged GET of the .xip returned 302 to
-   `developer.apple.com/unauthorized/`.
-2. **After `refresh_session`** (SMS login 1, fresh session, `dqsid` valid to +30 min, `DES*` to +30 days):
-   identical 403 / 302.
-3. **Spaceship `Portal.login` with the same Twilio reader** (SMS login 2, session held in memory only):
-   same 403 / 302. The jar it returns is still the App Store Connect one.
+| Target | Result |
+|---|---|
+| (a) Xcode 27.2 .xip | `Range: bytes=0-1023` returns 206, bytes start `xar!`, Content-Range total 2,045,843,072 (matches) |
+| (b) newest RC, Xcode 27.3 RC (from xcodereleases `data.json`) | 206, `xar!`, total 2,072,504,600 |
 
-Cookies in the session, by name: `myacinfo` (domain `apple.com`, session cookie), `DES<hash>` (`idmsa.apple.com`,
-30 days), `dqsid` (`appstoreconnect.apple.com`, ~30 min). Portal login adds `dslang`, `site`, `itctx`, `itcdq`,
-`aasp`, `appleauth_shld_bt_m`. Only `myacinfo` is valid for the download hosts, and it does not carry
-download entitlement: the session is an App Store Connect (iTunes Connect) login, not a Developer-portal
-(Olympus/ADC) login. `--use-fastlane-auth` in xcodes imports this same jar, so it would fail identically.
-It was not run: it does the same mint call.
+**Method (xcodes' own, read from XcodesKit/XcodesLoginKit source).** POST
+`https://developer.apple.com/services-account/QH65B2/downloadws/listDownloads.action` with the session
+cookies. The 200 response (~1.8 MB JSON, the download list) sets `ADCDownloadAuth` and `DSESSIONID`;
+sending those plus `myacinfo` to `download.developer.apple.com` authorizes the .xip. Nothing else is needed.
 
-Not tried: xcodes' own SRP sign-in (step 3 of the plan). It needs a third SMS login, over the
-two-login cap for this spike. The beta target was not requested separately: the failure is at the session, before
-the path matters.
+**Why the first spike failed.** It used `developerservices2.apple.com/services/download?path=...` (the "mint").
+xcodes itself notes that call returns 403 for Xcode versions since Nov 2022 (it works for runtimes) and
+replaced it with the listDownloads POST. The session was never the problem, so the xcodes SRP login and
+the extra SMS login were not needed and were not spent. (Earlier in this spike, two SMS logins went to
+`refresh_session` and a spaceship `Portal.login`; the 1Password session is fresh as of 00:26 UTC.)
 
-Session lifetime: `myacinfo` is a session cookie, `dqsid` lasts ~30 min after login, the `DES` trusted-device
-cookie 30 days. `refresh_session` works unattended (SMS read from Twilio in ~1 min).
+**Cookies, by name.**
+- From `FASTLANE_SESSION`; only `myacinfo` (domain `apple.com`, session cookie) is sent to the download
+  hosts. `DES<hash>` (`idmsa.apple.com`, 30 days) and `dqsid` (`appstoreconnect.apple.com`, ~30 min) are not
+  used by this path.
+- Minted per run: `ADCDownloadAuth` (`apple.com`, expires ~30 h after issue), `DSESSIONID`
+  (`developer.apple.com`, session). Mint them fresh at the start of each job run (one POST); never persist them.
 
-Next: a Developer-portal sign-in that yields a download-authorized `myacinfo`/`ADCDownloadAuth`. Candidates:
-(a) xcodes' own login (`XCODES_USERNAME`/`XCODES_PASSWORD` + SMS code fed from the Twilio reader), whose
-cookie is minted for `developerservices2`; (b) keep the `DES` trusted-device cookie so the portal login can skip SMS.
-Either needs a decision from Evan before any more SMS logins are spent.
+**Session lifetime and SMS.** `myacinfo` is a session cookie: its server-side lifetime is not documented
+and was not measured here (the first spike's 5-day-old session was not retried with listDownloads). The `DES`
+cookie is the trusted-device token (30 days) but spaceship's login does not present it back, so each
+`refresh_session` costs one SMS. Treat the session as valid until listDownloads returns non-200.
+
+**Persistence for the job.** Nothing new to store: keep reading `FASTLANE_SESSION` from the existing
+1Password item, and when listDownloads is not 200 run `refresh_session` once (it writes the new session
+back via `op item edit`, as blackpaw-fastlane's `op_secret_store` does) and retry once; a second failure is
+the "post once to Leo Chat and stop" case. Phase 1 `HTTPRangeReader` should send the three cookies above as one
+`Cookie` header and re-run listDownloads if a range request returns 302/401 mid-run. The .xip URL stays
+`links.download.url` from xcodereleases.com.

@@ -14,8 +14,9 @@
 #   BUNDLE_GEMFILE=~/.leo/agents/blackpaw-fastlane/Gemfile bundle exec ruby probe_xip_auth.rb --portal-login
 #
 # The session never leaves memory and no cookie value is printed: only names, domains and HTTP
-# status. Apple-request budget: 2 per URL (download-path mint, ranged GET).
+# status. Apple requests: 1 listDownloads POST + 1 ranged GET per URL (+1 public xcodereleases fetch).
 require 'yaml'
+require 'json'
 require 'net/http'
 require 'uri'
 require 'http/cookie'
@@ -48,22 +49,41 @@ def set_cookie_names(res)
   (res.get_fields('set-cookie') || []).map { |c| c.split('=', 2).first }
 end
 
-# Step 1: exchange the session for the short-lived ADCDownloadAuth cookie (xcodes' approach).
-def mint_download_auth(cookies, url)
-  path = URI(url).path.sub(%r{\Ahttps?://[^/]+}, '')
-  uri = URI("#{MINT_HOST}?path=#{URI.encode_www_form_component(path)}")
-  res = get(uri, 'Cookie' => cookie_header(cookies, uri), 'User-Agent' => USER_AGENT)
-  names = set_cookie_names(res)
-  puts "mint #{uri.host}: HTTP #{res.code}, Set-Cookie names=#{names.inspect}"
-  auth = (res.get_fields('set-cookie') || []).find { |c| c.start_with?('ADCDownloadAuth=') }
-  auth&.split(';', 2)&.first
+# Step 1: POST the Developer Downloads list (what xcodes does). The response sets the cookies that
+# authorize download.developer.apple.com; they land in the jar next to the session cookies.
+LIST_DOWNLOADS = 'https://developer.apple.com/services-account/QH65B2/downloadws/listDownloads.action'
+XCODE_RELEASES = 'https://xcodereleases.com/data.json'
+
+def list_downloads(jar)
+  uri = URI(LIST_DOWNLOADS)
+  req = Net::HTTP::Post.new(uri)
+  req['Cookie'] = HTTP::Cookie.cookie_value(jar.cookies(uri))
+  req['User-Agent'] = USER_AGENT
+  res = Net::HTTP.start(uri.host, uri.port, use_ssl: true, open_timeout: REQUEST_TIMEOUT, read_timeout: REQUEST_TIMEOUT) do |http|
+    http.request(req)
+  end
+  (res.get_fields('set-cookie') || []).each { |c| jar.parse(c, uri) }
+  names = (res.get_fields('set-cookie') || []).map { |c| c.split('=', 2).first }
+  puts "listDownloads: HTTP #{res.code}, Set-Cookie names=#{names.inspect}, body=#{res.body.to_s.bytesize}B"
+  res.code == '200'
+end
+
+# Newest Xcode with release kind +kind+ (:rc or :beta) from xcodereleases.com (public, unauthenticated).
+def newest_prerelease_url
+  res = get(URI(XCODE_RELEASES), 'User-Agent' => USER_AGENT)
+  data = JSON.parse(res.body)
+  pre = data.select { |x| x.dig('version', 'release').key?('rc') || x.dig('version', 'release').key?('beta') }
+  pick = pre.first # data.json is newest first
+  url = pick.dig('links', 'download', 'url')
+  puts "newest pre-release: #{pick['name']} #{pick.dig('version', 'number')} #{pick.dig('version', 'release').keys.first}"
+  url
 end
 
 # Step 2: ranged GET of the first KiB; success is 206 + XAR magic + Content-Range total.
-def probe_range(url, auth_cookie, session_cookies)
+def probe_range(url, jar)
   uri = URI(url)
-  header = [auth_cookie, cookie_header(session_cookies, uri)].compact.reject(&:empty?).join('; ')
-  res = get(uri, 'Range' => 'bytes=0-1023', 'Cookie' => header, 'User-Agent' => USER_AGENT)
+  res = get(uri, 'Range' => 'bytes=0-1023', 'Cookie' => HTTP::Cookie.cookie_value(jar.cookies(uri)),
+                 'User-Agent' => USER_AGENT)
   body = res.body.to_s.b
   total = res['content-range'].to_s[%r{/(\d+)\z}, 1]
   magic = body[0, 4]
@@ -101,11 +121,14 @@ puts 'session cookies: ' + cookies.map { |c| "#{c.name}@#{c.domain}(exp #{c.expi
 inspect_only = ARGV.delete('--inspect')
 exit 0 if inspect_only
 
-urls = ARGV.empty? ? [DEFAULT_URL] : ARGV
+jar = HTTP::CookieJar.new
+cookies.each { |c| jar.add(c) }
+exit 1 unless list_downloads(jar)
+puts 'download cookies: ' + jar.cookies(URI(DEFAULT_URL)).map { |c| "#{c.name}@#{c.domain}(exp #{c.expires&.utc&.iso8601 || 'session'})" }.join(', ')
+
+urls = ARGV.empty? ? [DEFAULT_URL, newest_prerelease_url] : ARGV
 results = urls.map do |url|
-  auth = mint_download_auth(cookies, url)
-  puts "ADCDownloadAuth minted: #{!auth.nil?}"
-  ok, total = probe_range(url, auth, cookies)
+  ok, total = probe_range(url, jar)
   puts "RESULT #{ok ? 'GO' : 'NO-GO'} total=#{total.inspect} #{url}"
   ok
 end
