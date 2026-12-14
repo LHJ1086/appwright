@@ -49,7 +49,7 @@ final class RuntimeServices {
         self.defaults = defaults
         self.installingStore = Self.detectInstallingStore()
         // The runtime's own reader (LiveContainer/ZSign) decides, so import and signing can't disagree.
-        let validator = SigningCertificateValidator { [runtime] certificate in runtime.teamId(for: certificate) }
+        let validator = SigningCertificateValidator { [runtime] certificate in runtime.readSigner(certificate) }
         self.importer = CertificateImportCoordinator(gate: CertificateImportGate(store: store),
                                                      validate: { validator.validate($0) })
         ODSLCRuntime.prepareHost(withURLScheme: Self.urlScheme)
