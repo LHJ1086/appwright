@@ -1,5 +1,5 @@
 # Copy to blackpaw-studio/appwright-sdk-index as .github/workflows/sdk-index.yml (see docs/sdk-index-runner.md).
-# Weekly: detect a new Xcode release, build its SDK and Testing indexes, open a PR on the public repo.
+# Weekly: detect a new Xcode release (final or release candidate; never a beta), build its SDK and Testing indexes, open a PR on the public repo.
 # The only secret is the org secret OP_SERVICE_ACCOUNT_TOKEN (dedicated vault), given to the one step that runs op.
 name: SDK index
 
@@ -13,9 +13,9 @@ on:
         type: string
         default: ''
       include_rc:
-        description: Let a release candidate count
+        description: Let a release candidate count (scheduled runs always do)
         type: boolean
-        default: false
+        default: true
       dry_run:
         description: Print the PR instead of opening it
         type: boolean
@@ -62,7 +62,8 @@ jobs:
           NOTIFY_GH_TOKEN: ${{ github.token }}
           NOTIFY_REPO: ${{ github.repository }}
           IN_VERSION: ${{ inputs.version }}
-          IN_INCLUDE_RC: ${{ inputs.include_rc }}
+          # dispatch follows its input (default true); a scheduled run has no inputs and always counts RCs
+          IN_INCLUDE_RC: ${{ github.event_name != 'workflow_dispatch' || inputs.include_rc }}
           # dispatch follows its input; a scheduled run is real only once SDK_INDEX_LIVE is 'true'
           IN_DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run || github.event_name != 'workflow_dispatch' && vars.SDK_INDEX_LIVE != 'true' }}
         run: |

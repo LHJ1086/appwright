@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
 """Find the Xcode release the SDK index should be rebuilt for.
 
-usage: detect.py [--include-rc] [--version <xcode version>] [--pinned-sdk-version V] [--repo OWNER/NAME]
+usage: detect.py [--include-rc] [--version <xcode version>] [--pinned-sdk-version V] [--pinned-build B] [--pinned-url U] [--repo OWNER/NAME]
 
 Reads https://xcodereleases.com/data.json and prints one JSON object, {xcodeVersion, xcodeBuild,
 sdkVersion, ref, url}, or {} (exit 0) when there is nothing to do. `ref` names the PR branch,
 sdk-index/<ref>: the Xcode version, plus -rc<N> for a release candidate. A candidate is the newest
 release that
 - is final (`release`, `gm`, `gmSeed`), or an RC with --include-rc; betas never count;
-- has an iOS SDK newer than the pinned one (numeric compare);
+- has an iOS SDK newer than the pinned one (numeric compare), or the same SDK but a later release than the
+  pinned build (the final of a pinned RC, or a later RC); the pinned build is the xcodeBuild in the pinned
+  index file (and its xip URL, since an RC and its final can share a build), or --pinned-build/--pinned-url. A pinned final is never replaced by an RC of its version;
 - has an https download URL on download.developer.apple.com ending in .xip;
 - has no PR yet (any state) on the public repo for its branch.
 --version forces that Xcode release and skips the pin and PR checks. Exit 1 when the feed is unusable.
@@ -106,8 +108,21 @@ def parse_row(raw) -> Optional[Candidate]:
     return Candidate(number, build, sdk, _check_url(url), kind, rc_number)
 
 
+def _newer_than_pin(c: Candidate, parsed: list, pinned_sdk_version: str, pinned_build: Optional[str],
+                    pinned_url: Optional[str] = None) -> bool:
+    """Newer SDK, or, when the pinned build is in the feed, a later release: the final of a pinned RC's
+    version, or a later RC of it. Without the build (or when the feed lost it) only the SDK compares."""
+    if version_tuple(c.sdk_version) > version_tuple(pinned_sdk_version):
+        return True
+    same_build = [p for p in parsed if p.xcode_build == pinned_build and p.sdk_version == pinned_sdk_version]
+    # an RC and its final can share a build, so the index's .xip URL picks the right row; then build only
+    pinned = next((p for p in same_build if pinned_url and p.url == pinned_url), same_build[0] if same_build else None)
+    return pinned is not None and c.sort_key > pinned.sort_key
+
+
 def detect(rows, *, pinned_sdk_version: str, include_rc: bool, has_pr: Callable[[str], bool],
-           log: Callable[[str], None], force_version: Optional[str] = None) -> Optional[Candidate]:
+           log: Callable[[str], None], force_version: Optional[str] = None,
+           pinned_build: Optional[str] = None, pinned_url: Optional[str] = None) -> Optional[Candidate]:
     if not isinstance(rows, list) or not rows:
         raise DetectError(f"xcodereleases.com data.json has no rows; schema last checked {SCHEMA_CHECKED}")
     parsed, skipped = [], []
@@ -130,7 +145,7 @@ def detect(rows, *, pinned_sdk_version: str, include_rc: bool, has_pr: Callable[
         if not forced:
             raise DetectError(f"no Xcode {force_version} release in the feed")
         return forced[-1]
-    newer = [c for c in allowed if version_tuple(c.sdk_version) > version_tuple(pinned_sdk_version)]
+    newer = [c for c in allowed if _newer_than_pin(c, parsed, pinned_sdk_version, pinned_build, pinned_url)]
     if not newer:
         return None
     best = max(newer, key=lambda c: c.sort_key)
@@ -164,22 +179,40 @@ def gh_has_pr(repo: str) -> Callable[[str], bool]:
     return has_pr
 
 
+def pinned_index_release() -> tuple[Optional[str], Optional[str]]:
+    """(xcodeBuild, xip URL) recorded in the pinned index file, which is how a pin tells an RC from its final
+    (they can share a build, so the URL matters); None for what is unreadable."""
+    try:
+        resource = pins.read_pins()["iphoneos"].resource_name
+        data = json.loads((Path(__file__).resolve().parent / f"{resource}.json").read_text())
+        build, url = data.get("xcodeBuild"), data.get("xip", {}).get("url")
+    except (OSError, ValueError, pins.PinError, AttributeError):
+        return None, None
+    return (build if isinstance(build, str) else None), (url if isinstance(url, str) else None)
+
+
 def main(argv=None, fetch: Callable[[], bytes] = fetch_feed, has_pr: Optional[Callable[[str], bool]] = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--include-rc", action="store_true")
     ap.add_argument("--version", help="force this Xcode version (skips the pin and PR checks)")
     ap.add_argument("--pinned-sdk-version", help="default: the iphoneos pin in SDKCatalog.swift")
+    ap.add_argument("--pinned-build", help="Xcode build of the pinned index (default: xcodeBuild in the pinned index file)")
+    ap.add_argument("--pinned-url", help="xip URL of the pinned index (default: xip.url in the pinned index file)")
     ap.add_argument("--repo", default=DEFAULT_REPO)
     args = ap.parse_args(argv)
     log = lambda m: print(f"detect: {m}", file=sys.stderr)  # noqa: E731
     try:
         pinned = args.pinned_sdk_version or pins.read_pins()["iphoneos"].sdk_version
+        file_build, file_url = (None, None) if args.pinned_sdk_version else pinned_index_release()
+        pinned_build = args.pinned_build or file_build
+        pinned_url = args.pinned_url or (file_url if pinned_build == file_build else None)
         try:
             rows = json.loads(fetch())
         except (ValueError, OSError) as e:
             raise DetectError(f"cannot read xcodereleases.com data.json ({type(e).__name__})") from None
         found = detect(rows, pinned_sdk_version=pinned, include_rc=args.include_rc,
-                       has_pr=has_pr or gh_has_pr(args.repo), log=log, force_version=args.version)
+                       has_pr=has_pr or gh_has_pr(args.repo), log=log, force_version=args.version,
+                       pinned_build=pinned_build, pinned_url=pinned_url)
     except (DetectError, pins.PinError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
