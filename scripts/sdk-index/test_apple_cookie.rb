@@ -251,3 +251,35 @@ class RunTest < Minitest::Test
     refute_includes e.message, SECRET
   end
 end
+
+class RefreshSessionTest < Minitest::Test
+  def run_refresh(ok: true)
+    calls = []
+    runner = lambda do |env, *argv, **opts|
+      calls << { env: env, argv: argv, opts: opts, bundler_env: ENV.fetch('RUBYOPT', nil) }
+      ok
+    end
+    AppleCookie.stub(:verified_fastlane_path, '/pinned/fastlane') { AppleCookie.refresh_session(runner: runner) }
+    calls.first
+  end
+
+  def test_child_does_not_inherit_the_bundled_env
+    require 'bundler'
+    seen = nil
+    runner = ->(_env, *_argv, **_opts) { seen = ENV.fetch('RUBYOPT', ''); true }
+    AppleCookie.stub(:verified_fastlane_path, '/pinned/fastlane') { AppleCookie.refresh_session(runner: runner) }
+    refute_includes seen, 'bundler/setup'
+  end
+
+  def test_child_gets_gemfile_and_utf8_locale
+    call = run_refresh
+    assert_equal '/pinned/fastlane/Gemfile', call[:env]['BUNDLE_GEMFILE']
+    assert_equal 'en_US.UTF-8', call[:env]['LANG']
+    assert_equal 'en_US.UTF-8', call[:env]['LC_ALL']
+    assert_equal %w[bundle exec fastlane ios refresh_session], call[:argv]
+  end
+
+  def test_a_failing_lane_raises
+    assert_raises(AppleCookie::MintFailed) { run_refresh(ok: false) }
+  end
+end

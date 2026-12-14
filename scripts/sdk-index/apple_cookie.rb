@@ -175,11 +175,23 @@ module AppleCookie
     raise MintFailed, e.message
   end
 
-  def self.refresh_session
+  FASTLANE_LOCALE = { 'LANG' => 'en_US.UTF-8', 'LC_ALL' => 'en_US.UTF-8' }.freeze
+
+  # The child gets the environment from before this process's `bundle exec` (Bundler.with_original_env),
+  # not the bundled one: a nested `bundle` under RUBYOPT=-rbundler/setup cannot load the bundler
+  # that BUNDLE_PATH holds (LoadError on .../bundler-X/lib/gems/bundler-X/exe/bundle). Unlike
+  # with_unbundled_env this keeps the job's BUNDLE_PATH / BUNDLE_FROZEN, so the gems are found.
+  def self.refresh_session(runner: Kernel.method(:system))
     fastlane = verified_fastlane_path
-    ok = system({ 'BUNDLE_GEMFILE' => File.join(fastlane, 'Gemfile') }, 'bundle', 'exec', 'fastlane', 'ios',
-                'refresh_session', chdir: fastlane, out: $stderr)
+    env = FASTLANE_LOCALE.merge('BUNDLE_GEMFILE' => File.join(fastlane, 'Gemfile'))
+    ok = in_original_env do
+      runner.call(env, 'bundle', 'exec', 'fastlane', 'ios', 'refresh_session', chdir: fastlane, out: $stderr)
+    end
     raise MintFailed, 'refresh_session failed' unless ok
+  end
+
+  def self.in_original_env(&block)
+    defined?(Bundler) ? Bundler.with_original_env(&block) : block.call
   end
 
   def self.main(env: ENV, argv: ARGV)
