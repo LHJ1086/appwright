@@ -7,6 +7,19 @@ public enum ModuleCachePath {
         caches.appendingPathComponent("ModuleCache-\(target)-\(safe(sdkVersion))", isDirectory: true)
     }
 
+    /// The unversioned `ModuleCache-<target>` folders earlier builds left behind (hundreds of MB each).
+    public static func isLegacy(_ name: String, targets: [String]) -> Bool {
+        targets.contains { name == "ModuleCache-\($0)" }
+    }
+
+    /// Deletes the legacy folders in `caches`. Best effort: a folder that can't be removed is left for the next launch.
+    public static func removeLegacy(in caches: URL, targets: [String], fileManager fm: FileManager = .default) {
+        let names = (try? fm.contentsOfDirectory(atPath: caches.path)) ?? []
+        for name in names where isLegacy(name, targets: targets) {
+            try? fm.removeItem(at: caches.appendingPathComponent(name))
+        }
+    }
+
     /// The version comes from a project manifest, so anything that isn't a plain name character can't reach the path.
     private static func safe(_ version: String) -> String {
         String(version.unicodeScalars.map { scalar in

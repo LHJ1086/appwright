@@ -67,4 +67,53 @@ import Testing
         let target = layout().resolveTarget(platform: .simulator, deviceOS: OperatingSystemVersion(majorVersion: 27, minorVersion: 2, patchVersion: 0))
         #expect(target == GuestTarget.Resolved(minOS: "27.2", sdkVersion: "27.2", source: .simulator))
     }
+
+    // MARK: several SDKs side by side
+
+    private func twoVersionLayout() throws -> (ToolchainLayout, URL, URL) {
+        let pins = ["99.0", "99.1"].map {
+            SDKCatalog.Pin(sdkName: "iphoneos", sdkVersion: $0, indexSHA256: String(repeating: "b", count: 64), resourceName: "x-\($0)")
+        }
+        var dirs: [URL] = []
+        for pin in pins {
+            let installed = sdkRoot.appendingPathComponent("iphoneos-\(pin.sdkVersion)")
+            try FileManager.default.createDirectory(at: installed, withIntermediateDirectories: true)
+            let manifest = SDKManifest(sdkName: "iphoneos", sdkVersion: pin.sdkVersion, indexSHA256: pin.indexSHA256, files: 1, installedBytes: 1)
+            try JSONEncoder().encode(manifest).write(to: installed.appendingPathComponent(StagingArea.manifestName))
+            dirs.append(installed)
+        }
+        let layout = ToolchainLayout(resources: resources, frameworks: resources.appendingPathComponent("Frameworks"),
+                                     sdks: SDKLocator(sdkRoot: sdkRoot, bundleResources: resources, catalog: SDKCatalog.Catalog(pins: pins)))
+        return (layout, dirs[0], dirs[1])
+    }
+
+    @Test func theProjectsVersionPicksItsSDKEvenWhenANewerOneIsInstalled() throws {
+        let (layout, old, _) = try twoVersionLayout()
+        let env = try layout.environment(platform: .device, minOS: Self.minOS, sdkVersion: "99.0", projectSDK: "99.0",
+                                         moduleCache: dir.url.appendingPathComponent("MC"), compilerID: "c")
+        #expect(env.sdk == old.path)
+    }
+
+    @Test func aProjectVersionThatIsNotInstalledThrows() throws {
+        let (layout, _, _) = try twoVersionLayout()
+        #expect(throws: SDKLocatorError.notInstalled("iphoneos")) {
+            try layout.environment(platform: .device, minOS: Self.minOS, sdkVersion: "98.0", projectSDK: "98.0",
+                                   moduleCache: dir.url.appendingPathComponent("MC"), compilerID: "c")
+        }
+    }
+
+    @Test func theResolvedTargetCapsAtTheProjectsSDK() throws {
+        let (layout, _, _) = try twoVersionLayout()
+        let phone = OperatingSystemVersion(majorVersion: 120, minorVersion: 0, patchVersion: 0)
+        #expect(layout.resolveTarget(platform: .device, deviceOS: phone, projectSDK: "99.0").sdkVersion == "99.0")
+        #expect(layout.resolveTarget(platform: .device, deviceOS: phone, projectSDK: "99.1").sdkVersion == "99.1")
+    }
+
+    @Test func theSimulatorIgnoresTheProjectsSDK() throws {
+        let bundled = resources.appendingPathComponent("SDK/iphonesimulator")
+        try FileManager.default.createDirectory(at: bundled, withIntermediateDirectories: true)
+        let env = try layout().environment(platform: .simulator, minOS: Self.minOS, sdkVersion: "99.0", projectSDK: "12.3",
+                                           moduleCache: dir.url.appendingPathComponent("MC"), compilerID: "c")
+        #expect(env.sdk == bundled.path)
+    }
 }
