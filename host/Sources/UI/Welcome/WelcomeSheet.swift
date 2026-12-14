@@ -6,7 +6,7 @@ import SwiftUI
 struct WelcomeSheet: View {
     @Bindable var flow: WelcomeFlow
     let settings: AgentSettingsModel
-    @Environment(SDKSetupModel.self) private var sdk
+    @Environment(SDKLibrary.self) private var sdk
 
     var body: some View {
         NavigationStack(path: $flow.path) {
@@ -20,11 +20,11 @@ struct WelcomeSheet: View {
     @ViewBuilder private func destination(_ destination: WelcomeDestination) -> some View {
         switch destination {
         case .sdk:
-            IOSSDKView()
+            SDKVersionView(version: sdk.defaultVersion, ownsPrompts: true)
                 .welcomeDemoScrollAnchor()
                 .toolbar {
                     ToolbarItem(placement: .topBarTrailing) {
-                        let action = WelcomeFlow.SDKStepAction(sdk.phase)
+                        let action = WelcomeFlow.SDKStepAction(sdk.defaultEntry?.model.phase ?? .missing)
                         Button(action.title, action: flow.leaveSDKStep)
                             .fontWeight(action == .continue ? .semibold : .regular)
                     }

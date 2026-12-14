@@ -179,11 +179,16 @@ def gh_has_pr(repo: str) -> Callable[[str], bool]:
     return has_pr
 
 
+def default_pin(catalog: Path = pins.DEFAULT_FILE) -> pins.Pin:
+    """The pin a new release is compared with: the newest iphoneos entry of the catalog."""
+    return pins.newest_iphoneos(catalog)
+
+
 def pinned_index_release() -> tuple[Optional[str], Optional[str]]:
-    """(xcodeBuild, xip URL) recorded in the pinned index file, which is how a pin tells an RC from its final
+    """(xcodeBuild, xip URL) recorded in the newest pinned index file, which is how a pin tells an RC from its final
     (they can share a build, so the URL matters); None for what is unreadable."""
     try:
-        resource = pins.read_pins()["iphoneos"].resource_name
+        resource = default_pin().resource_name
         data = json.loads((Path(__file__).resolve().parent / f"{resource}.json").read_text())
         build, url = data.get("xcodeBuild"), data.get("xip", {}).get("url")
     except (OSError, ValueError, pins.PinError, AttributeError):
@@ -195,14 +200,14 @@ def main(argv=None, fetch: Callable[[], bytes] = fetch_feed, has_pr: Optional[Ca
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--include-rc", action="store_true")
     ap.add_argument("--version", help="force this Xcode version (skips the pin and PR checks)")
-    ap.add_argument("--pinned-sdk-version", help="default: the iphoneos pin in SDKCatalog.swift")
+    ap.add_argument("--pinned-sdk-version", help="default: the newest iphoneos pin in SDKCatalog.swift")
     ap.add_argument("--pinned-build", help="Xcode build of the pinned index (default: xcodeBuild in the pinned index file)")
     ap.add_argument("--pinned-url", help="xip URL of the pinned index (default: xip.url in the pinned index file)")
     ap.add_argument("--repo", default=DEFAULT_REPO)
     args = ap.parse_args(argv)
     log = lambda m: print(f"detect: {m}", file=sys.stderr)  # noqa: E731
     try:
-        pinned = args.pinned_sdk_version or pins.read_pins()["iphoneos"].sdk_version
+        pinned = args.pinned_sdk_version or default_pin().sdk_version
         file_build, file_url = (None, None) if args.pinned_sdk_version else pinned_index_release()
         pinned_build = args.pinned_build or file_build
         pinned_url = args.pinned_url or (file_url if pinned_build == file_build else None)

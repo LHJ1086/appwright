@@ -106,15 +106,16 @@ struct FailingFileSystem: SDKFileSystem {
         #expect(!FileManager.default.fileExists(atPath: a.stagingURL.path))
     }
 
-    @Test func removeOtherVersionsKeepsOnlyTheCurrentOne() throws {
-        let old = area("27.0")
-        try installOld(old, marker: "27.0")
-        _ = try area("27.1").prepare()
+    @Test func aCommitLeavesOtherVersionsInstalledAndStaged() throws {
+        let other = area("27.0")
+        try installOld(other, marker: "27.0")
+        let staged = area("27.1")
+        _ = try staged.prepare()
         let a = area()
         try stageNew(a)
         try a.commit(manifest)
-        try a.removeOtherVersions()
-        #expect(try FileManager.default.contentsOfDirectory(atPath: sdkRoot.path).sorted() == ["iphoneos-27.2"])
+        #expect(try FileManager.default.contentsOfDirectory(atPath: sdkRoot.path).sorted() == [".staging-iphoneos-27.1", "iphoneos-27.0", "iphoneos-27.2"])
+        #expect(try marker(other) == "27.0")
     }
 
     @Test func insufficientStorageFailsBeforeFetching() throws {

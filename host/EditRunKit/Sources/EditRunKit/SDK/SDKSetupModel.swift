@@ -19,8 +19,10 @@ public final class InMemoryAppleSession: AppleSessionProvider, @unchecked Sendab
     }
 }
 
-/// Getting the iOS SDK: sign in, download (pause, resume, cancel), import from a Mac, delete.
-/// The phase drives the iOS SDK screen, the first-launch sheet, the Settings row and the Run gate.
+/// One iOS SDK version: download (pause, resume, cancel), import from a Mac, delete. The phase drives
+/// that version's row and screens. Apple's session and the sign-in and file-picker prompts are shared
+/// across versions, so they live in `SDKLibrary`, which hands each model the session and the `Requests`
+/// that raise those prompts.
 @MainActor @Observable
 public final class SDKSetupModel {
     public enum Phase: Equatable, Sendable {
@@ -53,25 +55,31 @@ public final class SDKSetupModel {
         }
     }
 
+    /// What a model asks its owner to show: the sign-in sheet, the zip picker.
+    public struct Requests {
+        public let signIn: @MainActor () -> Void
+        public let chooseFile: @MainActor () -> Void
+
+        public init(signIn: @escaping @MainActor () -> Void, chooseFile: @escaping @MainActor () -> Void) {
+            self.signIn = signIn; self.chooseFile = chooseFile
+        }
+
+        public static let none = Requests(signIn: {}, chooseFile: {})
+    }
+
+    public let pin: SDKCatalog.Pin
     public private(set) var phase: Phase {
         didSet { keepAwakeWhileBusy() }
     }
     public private(set) var sizes: Sizes?
-    /// The sign-in sheet.
-    public var isSigningIn = false
-    /// The zip picker.
-    public var isChoosingFile = false
-    /// The setup sheet offered at launch while the SDK is missing; the person can dismiss it.
-    public var isPresentingSetup = false
     /// A build holds the toolchain, so the SDK can't be deleted until it finishes.
     public private(set) var isBuildRunning = false
 
     private let locator: SDKLocator
-    private let buildPlatform: BuildPlatform
-    /// Whether the device SDK is on disk (it stays usable while a re-download runs).
-    private var isDeviceSDKInstalled = false
-    private let isSimulatorSDKBundled: Bool
-    private let session = InMemoryAppleSession()
+    private let requests: Requests
+    /// Whether this version is on disk (it stays usable while a re-download runs).
+    private var isOnDisk = false
+    private let session: InMemoryAppleSession
     private let makeInstaller: (any AppleSessionProvider) -> SDKInstaller
     private let loadSizes: () async -> Sizes?
     private var installer: SDKInstaller?
@@ -86,25 +94,24 @@ public final class SDKSetupModel {
     private let setIdleTimerDisabled: (Bool) -> Void
     private var isKeptAwake = false
 
-    public init(locator: SDKLocator, buildPlatform: BuildPlatform, makeInstaller: @escaping (any AppleSessionProvider) -> SDKInstaller,
-         loadSizes: @escaping () async -> Sizes?, setIdleTimerDisabled: @escaping (Bool) -> Void = { _ in }, phase: Phase? = nil) {
+    public init(pin: SDKCatalog.Pin, locator: SDKLocator, session: InMemoryAppleSession, requests: Requests = .none,
+                makeInstaller: @escaping (any AppleSessionProvider) -> SDKInstaller,
+                loadSizes: @escaping () async -> Sizes?, setIdleTimerDisabled: @escaping (Bool) -> Void = { _ in }, phase: Phase? = nil) {
+        self.pin = pin
         self.setIdleTimerDisabled = setIdleTimerDisabled
         self.locator = locator
-        self.buildPlatform = buildPlatform
+        self.session = session
+        self.requests = requests
         self.makeInstaller = makeInstaller
         self.loadSizes = loadSizes
         self.phase = .missing
-        isSimulatorSDKBundled = { if case .installed = locator.status(for: BuildPlatform.simulator.sdkName) { true } else { false } }()
         if let phase { self.phase = phase } else { refresh() }
         chore { [weak self] in self?.sizes = await loadSizes() }
     }
 
-    /// Building needs this platform's SDK: the downloaded device SDK, or the bundled simulator one.
-    public var isBuildAvailable: Bool {
-        switch buildPlatform {
-        case .device: isDeviceSDKInstalled || { if case .installed = phase { true } else { false } }()
-        case .simulator: isSimulatorSDKBundled
-        }
+    /// This version can be built against.
+    public var isInstalled: Bool {
+        isOnDisk || { if case .installed = phase { true } else { false } }()
     }
 
     public var isBusy: Bool {
@@ -117,8 +124,8 @@ public final class SDKSetupModel {
 
     /// Re-reads what's installed. The phase stays put while a download or import runs.
     public func refresh() {
-        let status = locator.status(for: SDKCatalog.iphoneos.sdkName)
-        if case .installed = status { isDeviceSDKInstalled = true } else { isDeviceSDKInstalled = false }
+        let status = locator.status(sdkName: pin.sdkName, version: pin.sdkVersion)
+        if case .installed = status { isOnDisk = true } else { isOnDisk = false }
         guard work == nil else { return }
         switch status {
         case let .installed(_, version, bytes): phase = .installed(version: version == SDKLocator.bundledVersion ? nil : version, bytes: bytes)
@@ -127,26 +134,9 @@ public final class SDKSetupModel {
         }
     }
 
-    /// Offers the setup sheet at launch when the SDK is missing or out of date.
-    public func offerSetupIfNeeded() {
-        switch phase {
-        case .missing, .outdated: isPresentingSetup = true
-        default: break
-        }
-    }
-
-    public func signIn() { isSigningIn = true }
-
-    /// The sign-in sheet read Apple's download session: keep it in memory and start downloading.
-    public func signedIn(_ cookie: AppleDownloadCookie) {
-        session.set(cookie)
-        isSigningIn = false
-        startDownload()
-    }
-
     public func startDownload() {
         guard work == nil else { return }
-        guard session.hasCookie else { signIn(); return }
+        guard session.hasCookie else { requests.signIn(); return }
         let installer = currentInstaller()
         isPausing = false
         let total = sizes?.download ?? 0
@@ -224,9 +214,7 @@ public final class SDKSetupModel {
     }
 
     /// Re-downloads over the installed SDK; the old one stays until the new one is verified.
-    public func redownload() { session.hasCookie ? startDownload() : signIn() }
-
-    public func chooseFile() { isChoosingFile = true }
+    public func redownload() { startDownload() }
 
     public func importChosen(_ result: Result<URL, Error>) {
         guard case .success(let url) = result else { return }
@@ -250,7 +238,7 @@ public final class SDKSetupModel {
             } catch {
                 self?.work = nil
                 self?.detach()
-                self?.phase = .failed(.importing(error as? SDKImportError ?? .writeFailed))
+                self?.phase = .failed(.importing(error as? SDKImportError ?? .writeFailed, version: self?.pin.sdkVersion ?? ""))
             }
         }
     }
@@ -258,9 +246,9 @@ public final class SDKSetupModel {
     /// Runs the action a failure offers.
     public func perform(_ action: SDKProblem.Action) {
         switch action {
-        case .signIn: signIn()
+        case .signIn: requests.signIn()
         case .retry: startDownload()
-        case .chooseFile: chooseFile()
+        case .chooseFile: requests.chooseFile()
         case .openAgreement, .none: break
         }
     }

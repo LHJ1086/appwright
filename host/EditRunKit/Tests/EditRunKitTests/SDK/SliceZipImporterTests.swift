@@ -28,7 +28,7 @@ import Testing
     }
 
     private func locator() -> SDKLocator {
-        SDKLocator(sdkRoot: sdkRoot, bundleResources: dir.url.appendingPathComponent("App.app"), pin: { [pin] in $0 == "iphoneos" ? pin : nil })
+        SDKLocator(sdkRoot: sdkRoot, bundleResources: dir.url.appendingPathComponent("App.app"), catalog: SDKCatalog.Catalog(pins: [pin]))
     }
 
     /// The fixture slice's files, read back out of the deflated fixture zip.
@@ -142,5 +142,17 @@ import Testing
         await #expect(throws: SDKImportError.insufficientStorage(needed: index.totals.installedBytes, available: 5)) {
             try await installer(freeSpace: 5).importSlice(from: try zipURL("sample-slice"))
         }
+    }
+
+    @Test func theDeclaredVersionComesFromTheSlicesSettings() throws {
+        #expect(try SliceZipVersion.declared(by: try zipURL("sample-slice")) == "99.0")
+    }
+
+    @Test func aZipThatIsNotASliceDeclaresNoVersion() throws {
+        let url = dir.url.appendingPathComponent("notes.zip")
+        try Data("not a zip at all".utf8).write(to: url)
+        #expect(throws: SDKImportError.notASliceZip) { try SliceZipVersion.declared(by: url) }
+        let plain = try storedZip(["a.txt": Data("x".utf8)], name: "plain.zip")
+        #expect(throws: SDKImportError.notASliceZip) { try SliceZipVersion.declared(by: plain) }
     }
 }

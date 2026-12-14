@@ -71,7 +71,7 @@ final class FrameworkProbeRunner {
             phase = .idle
             return
         }
-        let cold = !Self.moduleCacheHasAVFoundation(paths.caches.appendingPathComponent("ModuleCache-\(BuildPaths.target.rawValue)"))
+        let cold = !Self.moduleCacheHasAVFoundation(paths.moduleCache(for: BuildPaths.target))
         let clock = ContinuousClock()
         let buildStart = clock.now
         let outcome = await model.build(projectID: projectID, launch: false)

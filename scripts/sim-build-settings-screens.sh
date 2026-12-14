@@ -1,17 +1,18 @@
 #!/usr/bin/env bash
 # Build Settings screenshots (per-app build settings): the project's ⋯ → Build Settings sheet via `-ui-demo`, in light,
 # dark and light at AX5 (accessibility-extra-extra-extra-large), plus AX5 scrolled to the end so the custom flags show.
-# Scenes: build-settings (defaults) and build-settings-swift6 (Swift 6 with two flags and a rejected flag name).
+# Scenes: build-settings (defaults), build-settings-swift6 (Swift 6 with two flags and a rejected flag name) and
+# build-settings-sdk (a project on iOS 27.3, a fake second SDK that isn't installed).
 # Writes work/dist/screens/<scene>-{light,dark,ax5,ax5-bottom}.png and prints each path.
 #
-# usage: sim-build-settings-screens.sh [scene ...]   (expects the Debug app installed on work/sim-udid; default: both scenes)
+# usage: sim-build-settings-screens.sh [scene ...]   (expects the Debug app installed on work/sim-udid; default: every scene)
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 UDID=$(cat "$ROOT/work/sim-udid")
 BUNDLE=studio.blackpaw.appwright
 SHOTS=${SHOTS_DIR:-"$ROOT/work/dist/screens"}
 SETTLE_SECONDS=${SETTLE:-6}
-SCENES=(build-settings build-settings-swift6)
+SCENES=(build-settings build-settings-swift6 build-settings-sdk)
 [ $# -gt 0 ] && SCENES=("$@")
 mkdir -p "$SHOTS"
 

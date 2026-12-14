@@ -26,7 +26,9 @@ extension ProjectBuildModel: ProjectBuilding {
                            footprintBefore: measured ? outcome.footprintBeforeBytes : nil,
                            footprintAfter: measured ? outcome.footprintAfterBytes : nil,
                            failureMessage: outcome.message,
-                           didRun: outcome.status != .busy && !(outcome.status == .needsRestart && outcome.runIndexInProcess == 0))
+                           didRun: outcome.status != .busy && outcome.status != .sdkMissing
+                               && !(outcome.status == .needsRestart && outcome.runIndexInProcess == 0),
+                           missingSDKVersion: outcome.status == .sdkMissing ? outcome.missingSDKVersion : nil)
     }
 
     static func refusedReport(_ message: String) -> BuildReport {

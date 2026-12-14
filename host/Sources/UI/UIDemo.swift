@@ -114,6 +114,8 @@ struct UIDemo: ScriptedScenario {
         /// The editor with the Build Settings sheet open: the defaults, and Swift 6 with two flags and a rejected flag name.
         case buildSettings = "build-settings"
         case buildSettingsSwift6 = "build-settings-swift6"
+        /// Build Settings for a project on iOS 27.3, which isn't installed (a fake second SDK; see SettingsDemoScenario.sdkSetup).
+        case buildSettingsSDK = "build-settings-sdk"
         /// The editor with the Checkpoints sheet open: agent, saved and before-restore checkpoints; and locked.
         case checkpoints = "checkpoints"
         case checkpointsLocked = "checkpoints-locked"
@@ -246,7 +248,7 @@ struct UIDemo: ScriptedScenario {
     let scene: Scene
     let openProjectID: UUID?
     /// `-sdk-missing`: the editor scene shows the project without the iOS SDK, so it never builds.
-    var isSDKMissing = DebugLaunch.contains("-sdk-missing")
+    var isSDKMissing = DebugLaunch.contains("-sdk-missing") || DebugLaunch.contains("-missing-sdk-project")
     /// Apps scenes: the installed app shown as running.
     var runningApp: (projectID: UUID, bundleId: String)?
     /// Accessory scenes: the project whose chat runs with the project closed.
@@ -279,7 +281,7 @@ struct UIDemo: ScriptedScenario {
     }
     var opensNetworkAccess: Bool { scene == .networkAccess }
     var opensNotes: Bool { [.projectNotes, .projectNotesEmpty, .projectNotesLocked].contains(scene) }
-    var opensBuildSettings: Bool { scene == .buildSettings || scene == .buildSettingsSwift6 }
+    var opensBuildSettings: Bool { scene == .buildSettings || scene == .buildSettingsSwift6 || scene == .buildSettingsSDK }
     var buildSettingsFlagDraft: String { scene == .buildSettingsSwift6 ? "1BAD" : "" }
     var opensCheckpoints: Bool { [.checkpoints, .checkpointsLocked, .checkpointsEmpty].contains(scene) }
     var locksProjectTools: Bool { scene == .projectNotesLocked || scene == .checkpointsLocked }
@@ -412,6 +414,9 @@ struct UIDemo: ScriptedScenario {
         if scene == .networkAccess, let openID { seedDomains(store: store, projectID: openID) }
         if scene == .buildSettingsSwift6, let openID {
             _ = try? store.setBuildSettings(openID, BuildSettings(swiftMode: .six, customFlags: ["SHOW_DEBUG_MENU", "BETA_FEATURES"]))
+        }
+        if scene == .buildSettingsSDK, let openID {
+            _ = try? store.setBuildSettings(openID, BuildSettings.default.withSDKVersion("27.3"))
         }
         if scene == .projectNotes || scene == .projectNotesLocked, let openID { seedNotes(store: store, projectID: openID) }
         if scene == .checkpoints || scene == .checkpointsLocked, let openID { seedCheckpoints(store: store, projectID: openID) }
@@ -667,7 +672,7 @@ struct UIDemo: ScriptedScenario {
         case .appsGrid, .appsEmpty, .editIcon, .addToHome, .exportSheet, .exportSheetProgress, .exportSheetError, .exportSheetReady, .exportSheetAltStore, .agentActivity, .agentActivityLarge, .agentCheck,
              .agentCheckDone, .agentCheckDriving, .agentCheckToast, .agentCheckToastProblem, .agentLiveWriting, .agentLiveError, .agentLiveFixed, .agentLiveEditing,
              .guestCapsule, .guestCapsuleError, .projectNotes, .projectNotesEmpty, .projectNotesLocked, .templatePicker, .checkpoints, .checkpointsLocked, .checkpointsEmpty,
-             .notificationsList, .notificationsEmpty, .buildSettings, .buildSettingsSwift6,
+             .notificationsList, .notificationsEmpty, .buildSettings, .buildSettingsSwift6, .buildSettingsSDK,
              .importMenu, .importGitHub, .importGitHubError, .importCollision, .importRefused, .importReport:
             break
         case .list, .agentPrompt, .agentRunning, .agentSuccess, .agentFailed, .agentNeedsKey,

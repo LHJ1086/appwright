@@ -150,9 +150,9 @@ final class AgentChatSession {
         /// Whether a Brave Search key exists when a chat starts; only then does the new thread offer `web_search`.
         var hasSearchKey: @Sendable () -> Bool = { false }
         /// Whether the iOS SDK is installed when a chat starts; without it the new thread has no build or run tools.
-        var isBuildAvailable: @Sendable () -> Bool = { true }
+        var isBuildAvailable: @Sendable (_ projectSDK: String) -> Bool = { _ in true }
         /// The minimum iOS the project builds for right now (this iPhone's, capped at the SDK); nil where it isn't known.
-        var minimumOS: @Sendable () -> String? = { nil }
+        var minimumOS: @Sendable (_ projectSDK: String) -> String? = { _ in nil }
         /// Background running: the continued-processing task, Live Activity and notifications. Nil where a request
         /// never leaves the foreground (screenshots, the eval).
         var background: BackgroundServices?
@@ -228,8 +228,8 @@ final class AgentChatSession {
             prefix: { [hasSearchKey = dependencies.hasSearchKey, isBuildAvailable = dependencies.isBuildAvailable,
                        minimumOS = dependencies.minimumOS, store = dependencies.store, id = project.id] in
                 let settings = (try? store.load(id).build) ?? .default
-                return .current(webSearch: hasSearchKey(), buildAvailable: isBuildAvailable(),
-                                build: .init(minOS: minimumOS(), settings: settings))
+                return .current(webSearch: hasSearchKey(), buildAvailable: isBuildAvailable(settings.sdkVersion),
+                                build: .init(minOS: minimumOS(settings.sdkVersion), settings: settings))
             },
             screenshotStore: RunsScreenshotStore(root: dependencies.runsRoot))
         self.sink = sink

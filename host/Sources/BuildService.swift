@@ -17,6 +17,8 @@ enum BuildStatus: String, Codable, Sendable {
     case busy
     /// Snapshot / argument / filesystem problem before the compiler ran.
     case setupFailed
+    /// The project's iOS SDK isn't installed (`missingSDKVersion` says which); nothing ran.
+    case sdkMissing
 }
 
 struct BuildOutcome: Codable, Sendable {
@@ -42,6 +44,8 @@ struct BuildOutcome: Codable, Sendable {
     var executablePath: String?
     /// The package modules this build compiled (nil when none, or in outcomes saved before packages existed).
     var compiledPackages: [CompiledPackage]?
+    /// For `.sdkMissing`: the SDK version the project asks for.
+    var missingSDKVersion: String?
 
     var succeeded: Bool { status == .succeeded }
     var footprintDeltaBytes: Int64 { Int64(footprintAfterBytes) - Int64(footprintBeforeBytes) }
@@ -61,8 +65,18 @@ struct BuildPaths: Sendable {
 
     var toolchain: ToolchainLayout { ToolchainLayout(resources: resources, frameworks: frameworks, sdks: sdks) }
 
-    /// Whether this target's SDK is installed, so builds can run.
+    /// Whether any SDK for this target is installed.
     var isSDKInstalled: Bool { (try? toolchain.sdkPath(for: Self.target.platform)) != nil }
+
+    /// Whether the SDK `version` is installed for this target. The simulator SDK is bundled and has no versions.
+    func isSDKInstalled(version: String) -> Bool {
+        (try? toolchain.sdkPath(for: Self.target.platform, projectSDK: version)) != nil
+    }
+
+    /// The module cache for builds against the SDK the locator resolves now (probes and the Lab).
+    func moduleCache(for target: RunConfig.Target) -> URL {
+        ModuleCachePath.url(caches: caches, target: target.rawValue, sdks: sdks, sdkName: target.platform.sdkName)
+    }
 
     static func live() -> BuildPaths {
         let runner = Runner.live()
@@ -129,6 +143,9 @@ struct BuildPipeline: Sendable {
 
     static let relinkMessage = "Restart the app to build again."
     static let sdkMissingMessage = "Get the iOS SDK to build. Go to Settings > Signing & Runtime > iOS SDK."
+    static func projectSDKMissingMessage(_ version: String) -> String {
+        "This project uses the iOS \(version) SDK, which isn't installed. Ask the user to download it or switch the project's SDK in Build Settings."
+    }
     /// Frameworks whose names a project module must never take (kept even if the SDK slice omits them).
     private static let alwaysReserved: Set<String> = ["Swift", "SwiftUI", "Foundation", "UIKit", "Combine", "Darwin",
                                                        "Dispatch", "Observation", "CoreGraphics", "Builtin", "main"]
@@ -155,6 +172,15 @@ struct BuildPipeline: Sendable {
         let project: Project
         do { project = try store.load(projectID) } catch { return fail(.setupFailed, "Can't load project: \(error.localizedDescription)") }
 
+        let projectSDK = project.build.sdkVersion
+        if !paths.isSDKInstalled(version: projectSDK) {
+            let message = Self.projectSDKMissingMessage(projectSDK)
+            log(message)
+            var outcome = Self.early(.sdkMissing, message, projectID: projectID, buildNumber: buildNumber, footprint: footprintBefore)
+            outcome.missingSDKVersion = projectSDK
+            return outcome
+        }
+
         let projectDir = store.directory(projectID)
         let packages: ProjectPackages
         do { packages = try loadPackages(projectDirectory: projectDir) }
@@ -162,7 +188,7 @@ struct BuildPipeline: Sendable {
         catch { return fail(.setupFailed, "Can't read the project's packages: \(error.localizedDescription)") }
 
         let runIndex = ProcessRunCounter.next()
-        let module = ModuleName.derive(projectName: project.name, reserved: reservedModuleNames().union(packages.moduleNames))
+        let module = ModuleName.derive(projectName: project.name, reserved: reservedModuleNames(sdkVersion: projectSDK).union(packages.moduleNames))
         let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "")
         let runDir = paths.runsRoot.appendingPathComponent("\(stamp)-\(module)-b\(buildNumber)")
         let logURL = runDir.appendingPathComponent("log.txt")
@@ -184,11 +210,8 @@ struct BuildPipeline: Sendable {
         } catch {
             return fail(.setupFailed, "Snapshot failed: \(error.localizedDescription)", module: module)
         }
-        let moduleCache = paths.caches.appendingPathComponent("ModuleCache-\(target.rawValue)")
-        try? fm.createDirectory(at: moduleCache, withIntermediateDirectories: true)
-
         let env: BuildEnvironment
-        do { env = try buildEnvironment(moduleCache: moduleCache) } catch { return fail(.setupFailed, Self.sdkMissingMessage, module: module) }
+        do { env = try buildEnvironment(projectSDK: projectSDK, moduleCache: { ModuleCachePath.url(caches: paths.caches, target: target.rawValue, sdkVersion: $0) }) } catch { return fail(.setupFailed, Self.sdkMissingMessage, module: module) }
         let plan: PackageBuildPlan
         do {
             plan = try PackageBuildPlan.make(
@@ -382,20 +405,24 @@ struct BuildPipeline: Sendable {
     }
 
     /// Throws `SDKLocatorError.notInstalled` when the SDK for this target isn't installed.
-    func buildEnvironment(moduleCache: URL) throws -> BuildEnvironment {
-        let resolved = resolvedTarget()
+    /// `moduleCache` maps the resolved SDK version to its cache folder, which is created here.
+    func buildEnvironment(projectSDK: String, moduleCache: (String) -> URL) throws -> BuildEnvironment {
+        let resolved = resolvedTarget(projectSDK: projectSDK)
+        let cache = moduleCache(resolved.sdkVersion)
+        try? FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)
         return try paths.toolchain.environment(platform: target.platform, minOS: resolved.minOS, sdkVersion: resolved.sdkVersion,
-                                               moduleCache: moduleCache, compilerID: ToolchainInfo.compilerID(stamps: toolchainStamps()))
+                                               projectSDK: projectSDK, moduleCache: cache,
+                                               compilerID: ToolchainInfo.compilerID(stamps: toolchainStamps()))
     }
 
     /// The deployment target for this build: the phone's iOS capped at the installed SDK.
-    func resolvedTarget() -> GuestTarget.Resolved {
-        paths.toolchain.resolveTarget(platform: target.platform, deviceOS: deviceOS)
+    func resolvedTarget(projectSDK: String) -> GuestTarget.Resolved {
+        paths.toolchain.resolveTarget(platform: target.platform, deviceOS: deviceOS, projectSDK: projectSDK)
     }
 
     /// Module names importable from the SDK, so a project can't shadow `SwiftUI` or a system framework.
-    func reservedModuleNames() -> Set<String> {
-        guard let path = try? paths.toolchain.sdkPath(for: target.platform) else { return Self.alwaysReserved }
+    func reservedModuleNames(sdkVersion: String) -> Set<String> {
+        guard let path = try? paths.toolchain.sdkPath(for: target.platform, projectSDK: sdkVersion) else { return Self.alwaysReserved }
         let sdk = URL(fileURLWithPath: path)
         let fm = FileManager.default
         let frameworks = (try? fm.contentsOfDirectory(atPath: sdk.appendingPathComponent("System/Library/Frameworks").path)) ?? []

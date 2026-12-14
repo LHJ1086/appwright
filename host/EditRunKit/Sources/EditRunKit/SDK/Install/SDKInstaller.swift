@@ -1,8 +1,7 @@
 import Foundation
 
-/// Downloads, verifies and installs the pinned SDK: load the index, check storage, plan the
-/// requests (skipping what the journal says is done), fetch, commit, then remove other
-/// versions. `pause` stops and keeps the journal; `cancel` also deletes the staging dir.
+/// Downloads, verifies and installs one pinned SDK version, beside any others: load the index, check
+/// storage, plan the requests (skipping what the journal says is done), fetch, commit. `pause` stops and keeps the journal; `cancel` also deletes the staging dir.
 public actor SDKInstaller {
     public struct Progress: Equatable, Sendable {
         public enum Phase: Equatable, Sendable { case preparing, downloading, installing, installed }
@@ -155,7 +154,6 @@ public actor SDKInstaller {
         progressSink.yield(Progress(completedBytes: total, totalBytes: total, phase: .installing))
         try area.commit(SDKManifest(sdkName: index.sdkName, sdkVersion: index.sdkVersion, indexSHA256: loader.pin.indexSHA256,
                                     files: index.totals.files, installedBytes: index.totals.installedBytes))
-        try area.removeOtherVersions()
         if !toolchain.isBusy() { try? area.emptyTrash() }
         progressSink.yield(Progress(completedBytes: total, totalBytes: total, phase: .installed))
         progressSink.finish()

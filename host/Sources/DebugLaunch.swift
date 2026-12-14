@@ -11,6 +11,12 @@ enum DebugLaunch {
         #endif
     }
 
+    /// The argument after `flag`, for scene flags that take a value (`-missing-sdk-project 27.3`).
+    static func value(after flag: String) -> String? {
+        guard let i = arguments.firstIndex(of: flag), i + 1 < arguments.count else { return nil }
+        return arguments[i + 1]
+    }
+
     static func contains(_ flag: String) -> Bool { arguments.contains(flag) }
 
     static func containsAny(of flags: Set<String>) -> Bool { !flags.isDisjoint(with: arguments) }

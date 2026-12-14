@@ -32,6 +32,12 @@ import Foundation
         #expect(!mapping.report.warnings.contains(.noEntryPoint))
     }
 
+    @Test func aBestEffortImportIsANewProjectSoItTakesTheInjectedDefaultSDK() throws {
+        let tree = TreeFixture.tree(["App.swift": app])
+        #expect(try TreeFixture.map(tree, defaultSDKVersion: "27.3").plan.build.sdkVersion == "27.3")
+        #expect(try TreeFixture.map(tree).plan.build.sdkVersion == BuildSettings.legacySDKVersion)
+    }
+
     @Test func collisionsIgnoreCase() throws {
         let mapping = try TreeFixture.map(TreeFixture.tree(["A/main.swift": "", "B/Main.swift": ""]))
         #expect(mapping.plan.sources.map(\.name) == ["main.swift", "B_Main.swift"])

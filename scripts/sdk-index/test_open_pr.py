@@ -242,7 +242,7 @@ class PlanTests(Fixture):
         cmds = [c for c in self.go(dry_run=True).commands]
         flat = [" ".join(c) for c in cmds]
         wanted = ["fetch origin main", "worktree add -b sdk-index/27.3-rc1",
-                  "pins.py update iphoneos --sdk-version 27.3", "chore: SDK index for Xcode 27.3 release candidate 1 (27C47)",
+                  "pins.py add --sdk-version 27.3", "chore: SDK index for Xcode 27.3 release candidate 1 (27C47)",
                   "push --force https://github.com/blackpaw-studio/appwright.git sdk-index/27.3-rc1",
                   "gh pr create --repo blackpaw-studio/appwright --base main --head sdk-index/27.3-rc1"]
         for w in wanted:
@@ -419,7 +419,7 @@ class ReproducesTests(Fixture):
     def reproducing(self):
         """main already holds these exact files and the pin for them."""
         sdk = self.sdk.read_bytes()
-        pin = P.read_pins_text(CATALOG)["iphoneos"]
+        pin = P.read_pins_text(CATALOG)["iphoneos"][0]
         catalog = CATALOG.replace(f'sdkVersion: "{pin.sdk_version}"', 'sdkVersion: "27.3"') \
             .replace(pin.index_sha256, hashlib.sha256(sdk).hexdigest()) \
             .replace(f'resourceName: "{pin.resource_name}"', 'resourceName: "iphoneos-27.3"')
@@ -442,6 +442,33 @@ class ReproducesTests(Fixture):
         result = O.run(self.inputs(), dry_run=True, runner=self.runner, query=self.query, repo_root=REPO, read_main=self.main_files.get,
                        main_catalog=catalog, scratch_root=self.dir / "s", env={}, out=lambda _t: None)
         self.assertEqual(result.status, "dry-run")
+
+    def catalog_with(self, *extra):
+        """The real catalog plus `extra` (version, sha, resource) entries added the way the automation adds them."""
+        path = self.dir / "Catalog.swift"
+        path.write_text(CATALOG)
+        for version, sha, resource in extra:
+            P.add_pin(path, version, sha, resource)
+        return path.read_text()
+
+    def test_a_list_that_already_holds_this_version_and_hash_beside_older_ones_reproduces(self):
+        self.reproducing()  # main's files match
+        sha = hashlib.sha256(self.sdk.read_bytes()).hexdigest()
+        catalog = self.catalog_with(("27.3", sha, "iphoneos-27.3"))
+        result = O.run(self.inputs(), dry_run=False, runner=self.runner, query=self.query, repo_root=REPO, read_main=self.main_files.get,
+                       main_catalog=catalog, scratch_root=self.dir / "s", env={"GH_TOKEN": TOKEN}, out=lambda _t: None)
+        self.assertEqual(result.status, "reproduces")
+
+    def test_the_same_version_with_another_hash_in_the_list_is_a_diff(self):
+        self.reproducing()
+        catalog = self.catalog_with(("27.3", "d" * 64, "iphoneos-27.3"))
+        result = O.run(self.inputs(), dry_run=True, runner=self.runner, query=self.query, repo_root=REPO, read_main=self.main_files.get,
+                       main_catalog=catalog, scratch_root=self.dir / "s", env={}, out=lambda _t: None)
+        self.assertEqual(result.status, "dry-run")
+
+    def test_the_plan_adds_to_the_catalog_and_never_replaces_the_device_pin(self):
+        flat = [" ".join(c) for c in self.go(dry_run=True).commands]
+        self.assertFalse(any("pins.py update" in line for line in flat))
 
     def test_a_different_pin_is_a_diff_even_with_identical_files(self):
         self.reproducing()

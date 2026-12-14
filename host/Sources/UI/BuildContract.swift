@@ -60,6 +60,8 @@ struct BuildReport: Equatable, Sendable {
     var failureMessage: String?
     /// False when the builder refused the call (busy, restart needed): nothing ran, so nothing is recorded.
     var didRun = true
+    /// Set when the project's iOS SDK isn't installed: the version to offer a download of. Nothing ran.
+    var missingSDKVersion: String?
 
     var errorCount: Int { diagnostics.filter { $0.severity == .error }.count }
     var warningCount: Int { diagnostics.filter { $0.severity == .warning }.count }

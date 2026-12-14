@@ -411,6 +411,9 @@ public enum ToolValidator {
             }
             return .success(.renameApp(name: cleaned))
         case AgentTools.setBuildSettingName:
+            if isSDKKey(strings["key"]!) {
+                return .failure(ToolInputError("The iOS SDK can't be changed by the agent. Ask the user to change it in Build Settings; it may need a download they approve."))
+            }
             guard let key = BuildSettings.Key(rawValue: strings["key"]!) else {
                 return .failure(ToolInputError("\"\(strings["key"]!)\" is not a build setting. Use one of: "
                     + BuildSettings.Key.allCases.map(\.rawValue).joined(separator: ", ") + "."))
@@ -475,6 +478,13 @@ public enum ToolValidator {
 
     private static func badAttachmentName(_ name: String) -> ToolInputError {
         ToolInputError("\"\(name)\" is not a valid attachment name. Use a name from the Attachments list, with no folders.")
+    }
+
+    /// A key naming the iOS SDK in any spelling (`sdk_version`, `sdkVersion`, `sdk`, `ios_sdk`): the person picks the SDK, since a
+    /// change can need a download they approve.
+    private static func isSDKKey(_ key: String) -> Bool {
+        let letters = key.lowercased().filter(\.isLetter)
+        return ["sdk", "sdkversion", "iossdk", "iossdkversion"].contains(letters)
     }
 
     private static func readPage(strings: [String: String], integers: [String: Int], links: Bool) -> Result<ToolCall, ToolInputError> {

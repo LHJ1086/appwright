@@ -137,18 +137,12 @@ import Testing
     /// counts live in scripts/sdk-index/test_regression_272.py, so a version bump edits no Swift test.
     @Test func theCommittedIndexMatchesItsPinAndValidates() async throws {
         let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../../..").standardized
-        let url = repo.appendingPathComponent("scripts/sdk-index/\(SDKCatalog.iphoneos.resourceName).json")
-        let index = try await SDKIndexLoader(bundled: FileIndexSource(url: url), remote: nil, pin: SDKCatalog.iphoneos).load()
-        #expect(index.sdkVersion == SDKCatalog.iphoneos.sdkVersion)
-        #expect(index.files.count == index.totals.files)
-        #expect(!index.files.isEmpty && !index.runs.isEmpty)
-    }
-
-    @Test func theIphoneosPinIsWellFormed() throws {
-        let pin = try #require(SDKCatalog.pin(for: "iphoneos"))
-        #expect(pin == SDKCatalog.iphoneos)
-        #expect(pin.resourceName == "iphoneos-\(pin.sdkVersion)")
-        #expect(pin.indexSHA256.count == 64 && pin.indexSHA256.allSatisfy(\.isHexDigit))
-        #expect(SDKCatalog.remoteIndexURL == nil)
+        for pin in SDKCatalog.iphoneos {
+            let url = repo.appendingPathComponent("scripts/sdk-index/\(pin.resourceName).json")
+            let index = try await SDKIndexLoader(bundled: FileIndexSource(url: url), remote: nil, pin: pin).load()
+            #expect(index.sdkVersion == pin.sdkVersion)
+            #expect(index.files.count == index.totals.files)
+            #expect(!index.files.isEmpty && !index.runs.isEmpty)
+        }
     }
 }

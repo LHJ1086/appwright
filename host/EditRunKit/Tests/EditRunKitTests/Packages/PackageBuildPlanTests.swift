@@ -127,6 +127,17 @@ private func plan(_ imports: Set<String>, _ packages: [PackageBuildInput]) throw
         #expect(a != b)
     }
 
+    @Test func anotherSDKVersionChangesTheKey() throws {
+        let packages = try [tally()]
+        let a = try PackageBuildPlan.make(imports: ["TallyKit"], packages: packages, env: env, cacheRoot: cacheRoot).steps[0].key
+        let other = BuildEnvironment(
+            triple: env.triple, sdk: env.sdk, resourceDir: env.resourceDir, moduleCachePath: env.moduleCachePath,
+            pluginServerPath: env.pluginServerPath, pluginPath: env.pluginPath, linkPlatform: env.linkPlatform,
+            minOS: env.minOS, sdkVersion: env.sdkVersion + ".1", clangRuntime: env.clangRuntime, compilerID: env.compilerID)
+        let b = try PackageBuildPlan.make(imports: ["TallyKit"], packages: packages, env: other, cacheRoot: cacheRoot).steps[0].key
+        #expect(a != b)
+    }
+
     @Test func aDependencyChangeInvalidatesItsDependentsButNotItsDependencies() throws {
         let before = try plan(["WordKit"], [word(), tally(tag: "1.0.0")]).steps
         let after = try plan(["WordKit"], [word(), tally(tag: "1.1.0")]).steps

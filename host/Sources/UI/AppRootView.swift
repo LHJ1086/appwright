@@ -12,7 +12,7 @@ struct AppRootView: View {
     /// Whether launch may offer the iOS SDK sheet: false when a screenshot scene states the SDK model itself.
     private let offersSDKSetup: Bool
     @Environment(RuntimeServices.self) private var runtime
-    @Environment(SDKSetupModel.self) private var sdkSetup
+    @Environment(SDKLibrary.self) private var sdkSetup
 
     init(env: EditorEnvironment, offersSDKSetup: Bool = true) {
         _env = State(initialValue: env)

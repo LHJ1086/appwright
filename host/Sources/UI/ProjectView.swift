@@ -32,7 +32,7 @@ struct ProjectView: View {
 
     @Environment(\.scenePhase) private var scenePhase
     @Environment(RuntimeServices.self) private var runtime
-    @Environment(SDKSetupModel.self) private var sdk
+    @Environment(SDKLibrary.self) private var sdk
     @State private var isIssuesExpanded = true
     @State private var isShowingStatus = false
     @State private var isShowingBuildSettings = false
@@ -95,7 +95,13 @@ struct ProjectView: View {
                 model.flush()
                 env.builder.flushPendingEdits = nil
             }
+            // The setup sheet and the missing-SDK sheet both drive the sign-in sheet: only one may be up.
+            .onChange(of: sdk.isPresentingSetup) { _, isPresenting in if isPresenting { model.missingSDK = nil } }
             .task {
+                #if DEBUG
+                // `-missing-sdk-project <version>` (screenshot scenes): open the sheet Run would, for that SDK version.
+                if let version = DebugLaunch.value(after: "-missing-sdk-project") { model.missingSDK = MissingSDKRequest(version: version) }
+                #endif
                 if let demo = env.scenario?.agentChat { openAgentDemo(demo) }
                 if env.scenario?.opensAssets == true { isShowingAssets = true }
                 if env.scenario?.opensNetworkAccess == true { showNetworkAccess() }
@@ -131,8 +137,11 @@ struct ProjectView: View {
                 BuildStatusView(store: env.store, session: env.session)
             }
             .sheet(isPresented: $isShowingBuildSettings) {
-                BuildSettingsView(store: env.store, projectID: model.project.id, minimumOSLabel: env.minimumOSLabel,
+                BuildSettingsView(store: env.store, projectID: model.project.id, minimumOSLabel: env.minimumOSLabel(projectSDK: currentSDKVersion),
                                   isLocked: isAgentRunning, initialFlagDraft: env.scenario?.buildSettingsFlagDraft ?? "")
+            }
+            .sheet(item: $model.missingSDK) { request in
+                MissingSDKSheet(version: request.version, onUseDefault: useDefaultSDK, onInstalled: run)
             }
             .sheet(item: $crashLog) { GuestCrashLogSheet(report: $0.report) }
             .modifier(NotesPresentation(isPresented: $isShowingNotes, notes: ProjectNotes(projectDir: env.store.directory(model.project.id)),
@@ -272,7 +281,27 @@ struct ProjectView: View {
 
     private var isAppRunning: Bool { runtime.launcher.runningProjectID == model.project.id }
     /// Run needs the toolchain and no agent request holding the files.
-    private var canRun: Bool { env.builder.canBuild && !isAgentRunning && sdk.isBuildAvailable }
+    /// On a device the missing-SDK prompt is reached through Run, so a missing SDK doesn't disable it.
+    private var canRun: Bool {
+        env.builder.canBuild && !isAgentRunning && (BuildPaths.target.platform == .device || sdk.isBuildAvailable)
+    }
+
+    /// The project's SDK as saved: Build Settings writes the store, not the editor's copy.
+    private var currentSDKVersion: String {
+        (try? env.store.load(model.project.id).build.sdkVersion) ?? model.project.build.sdkVersion
+    }
+
+    /// "Use <default> for this project": writes the default SDK into the project's settings, then runs again.
+    private func useDefaultSDK(_ version: String) {
+        do {
+            let current = try env.store.load(model.project.id).build
+            try env.store.setBuildSettings(model.project.id, MissingSDKPrompt.apply(.useDefault(version), to: current))
+        } catch {
+            model.errorMessage = error.localizedDescription
+            return
+        }
+        run()
+    }
 
     private func run() {
         isIssuesExpanded = true

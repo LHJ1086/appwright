@@ -179,9 +179,15 @@ import Testing
         #expect(prompt.contains("custom flags SHOW_X, B"))
     }
 
+    @Test func theTargetNamesTheProjectsSDK() {
+        let prompt = AgentPrompt.system(webSearch: false, build: .init(minOS: "27.2", settings: BuildSettings.default.withSDKVersion("27.3")))
+        #expect(prompt.contains("iOS 27.3 SDK"))
+        #expect(AgentPrompt.system(webSearch: false, build: .init(minOS: "27.2")).contains("iOS 27.2 SDK"))
+    }
+
     @Test func defaultSettingsStillRenderAndTheAgentIsToldToUseTheTool() {
         let prompt = AgentPrompt.system(webSearch: false, build: .init(minOS: "27.2"))
-        #expect(prompt.contains("Swift 5 language mode, minimal strict concurrency, debug optimization (-Onone), no custom flags"))
+        #expect(prompt.contains("Swift 5 language mode, minimal strict concurrency, debug optimization (-Onone), no custom flags, iOS 27.2 SDK"))
         #expect(prompt.contains("set_build_setting"))
         #expect(prompt.contains("tell the user what you changed"))
     }

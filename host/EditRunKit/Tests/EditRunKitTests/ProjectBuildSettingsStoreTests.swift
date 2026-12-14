@@ -63,4 +63,38 @@ import Foundation
         try store.setBuildSettings(project.id, BuildSettings(optimization: .release))
         #expect(counter.n == before + 1)
     }
+
+    @Test func aNewProjectSnapshotsTheDefaultSDKAtCreation() throws {
+        let version = SDKVersionBox("27.3")
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("SDKSnapshot-\(UUID().uuidString)")
+        let store = ProjectStore(root: root, defaultSDKVersion: { version.value })
+
+        let first = try store.create(name: "First")
+        version.value = "27.4"
+        let second = try store.create(name: "Second")
+
+        #expect(first.build.sdkVersion == "27.3")
+        #expect(second.build.sdkVersion == "27.4")
+        #expect(try store.load(first.id).build.sdkVersion == "27.3", "changing the default leaves existing projects alone")
+    }
+
+    @Test func withoutAnInjectedDefaultANewProjectGetsTheLegacySDK() throws {
+        let (store, _) = makeStore()
+        #expect(try store.create(name: "Plain").build.sdkVersion == BuildSettings.legacySDKVersion)
+    }
+
+    @Test func projectsUsingAnSDKReturnsExactlyTheMatches() throws {
+        let (store, _) = makeStore()
+        let a = try store.create(name: "A"), b = try store.create(name: "B"), c = try store.create(name: "C")
+        try store.setBuildSettings(b.id, b.build.withSDKVersion("27.3"))
+        try store.setBuildSettings(c.id, c.build.withSDKVersion("27.3"))
+        #expect(Set(store.projects(usingSDK: "27.3").map(\.id)) == [b.id, c.id])
+        #expect(store.projects(usingSDK: "27.2").map(\.id) == [a.id])
+        #expect(store.projects(usingSDK: "26.0").isEmpty)
+    }
+}
+
+private final class SDKVersionBox: @unchecked Sendable {
+    var value: String
+    init(_ value: String) { self.value = value }
 }
