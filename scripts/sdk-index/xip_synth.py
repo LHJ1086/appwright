@@ -77,7 +77,8 @@ def build_xip(entries: Sequence[tuple], cuts: Iterable[int] = (), chunk_bytes: i
 # A small SDK-shaped sample shared by the builder tests and the Swift fixture.
 
 APP = "Xcode.app"
-SDKS = f"{APP}/Contents/Developer/Platforms/iPhoneOS.platform/Developer/SDKs"
+DEV = f"{APP}/Contents/Developer/Platforms/iPhoneOS.platform/Developer"
+SDKS = f"{DEV}/SDKs"
 ROOT = f"{SDKS}/iPhoneOS.sdk"  # Apple ships the real dir unversioned
 TBD_IN = (
     "--- !tapi-tbd\ntbd-version: 4\ntargets: [ arm64e-ios, arm64e.x1-ios ]\n"
@@ -88,7 +89,31 @@ VERSION_PLIST = (
     "<key>ProductBuildVersion</key><string>99A123</string></dict></plist>\n").encode()
 
 
-def sample_entries() -> list[tuple]:
+def testing_entries() -> list[tuple]:
+    """Swift Testing files beside the SDK, as Xcode lays them out under iPhoneOS.platform/Developer, plus
+    decoys the globs must skip. One Info.plist is a hardlink of the other (data on the first link only) and
+    one framework binary is an archive symlink to a dylib."""
+    fw, mods = f"{DEV}/Library/Frameworks/Testing.framework", f"{DEV}/Library/Frameworks/Testing.framework/Modules"
+    plist = blob("testing-plist", 300)
+    return [
+        (f"./{DEV}/Library", DIR, b""), (f"./{DEV}/Library/Frameworks", DIR, b""), (f"./{fw}", DIR, b""),
+        (f"./{fw}/Testing", REG, blob("testing-bin", 800)),
+        (f"./{fw}/Info.plist", REG, plist, 88, 2),
+        (f"./{mods}/Testing.swiftmodule/arm64-apple-ios.swiftmodule", REG, blob("tm-arm", 400)),
+        (f"./{mods}/Testing.swiftmodule/arm64-apple-ios.swiftinterface", REG, blob("tm-iface", 350)),
+        (f"./{mods}/Testing.swiftmodule/x86_64-apple-ios-simulator.swiftmodule", REG, blob("tm-x86", 400)),
+        (f"./{mods}/Testing.swiftcrossimport/Foundation.swiftoverlay", REG, blob("overlay", 120)),
+        (f"./{DEV}/Library/Frameworks/_Testing_Foundation.framework/Info.plist", REG,
+         b"NULLcanary".ljust(len(plist), b"\0"), 88, 2),
+        (f"./{DEV}/Library/Frameworks/_Testing_Foundation.framework/_Testing_Foundation", LNK,
+         b"../../../usr/lib/lib_TestingInterop.dylib"),
+        (f"./{DEV}/usr/lib/lib_TestingInterop.dylib", REG, blob("interop", 600)),
+        (f"./{DEV}/usr/lib/libother.dylib", REG, blob("other", 300)),
+        (f"./{DEV}/Library/Frameworks/XCTest.framework/XCTest", REG, blob("xctest", 500)),
+    ]
+
+
+def sample_entries(with_testing: bool = True) -> list[tuple]:
     big_h = blob("big.h", 3000)
     decoy = blob("foo", 300) + b"070707" + b"0" * 70 + blob("foo2", 300)  # looks like a header
     e = [(".", DIR, b""), (f"./{APP}", DIR, b""), (f"./{APP}/Contents", DIR, b""),
@@ -118,12 +143,14 @@ def sample_entries() -> list[tuple]:
           (f"./{ROOT}/usr/lib/unneeded.dylib", REG, blob("unneeded", 1500))]
     e += [(f"./{SDKS}/iPhoneOS99.0.sdk", LNK, b"iPhoneOS.sdk")]
     e += [(f"./{APP}/Contents/Developer/Toolchains/T{i}/f", REG, blob(f"t{i}", 400)) for i in range(4)]
+    if with_testing:
+        e += testing_entries()  # after everything the SDK fixture covers, so its offsets don't move
     e += [("TRAILER!!!", 0, b"")]  # Apple's trailer carries mode 0
     return e
 
 
-def sample_xip() -> SynthXip:
-    entries = sample_entries()
+def sample_xip(entries: Sequence[tuple] = None) -> SynthXip:
+    entries = sample_entries() if entries is None else entries
     probe = build_xip(entries, chunk_bytes=1 << 30)  # one chunk: just to learn header offsets
     a_h = probe.headers[f"{ROOT}/usr/lib/swift/shims/a.h"]
     return build_xip(entries, cuts=[a_h + 30], chunk_bytes=900, raw_chunks=(3,))

@@ -5,22 +5,39 @@
 #
 # usage: scripts/sdk-e2e.sh [xip] [slice-dir]
 #   XIP   default: ../../downloads/Xcode_27.2.xip next to the main checkout (read-only)
-#   SLICE default: work/dist/slice/iphoneos in the main checkout (read-only)
+#   SLICE default: work/dist/slice/iphoneos in the main checkout (read-only); "-" (arg or env) means no
+#         reference slice: skip the byte diff and instead compile the samples against the installed SDK
+#   XIP_URL env: install from this remote .xip (Apple's host) instead of a local server; needs the cookie in
+#         $COOKIE_ENV (default APPLE_DOWNLOAD_COOKIE), so run it under scripts/sdk-index/with-apple-cookie
 #   OUT   env: install dir (default: a fresh temp dir, deleted afterwards unless KEEP=1)
 #   PROFILE env: device (default: the iPhone's 2 runs at once, 8 MB requests) or mac (4 runs, one request each)
 #   CONCURRENCY, WINDOW_MB env: override the profile's settings
+# Builds, compiles and sample runs get a scrubbed environment (no OP_SERVICE_ACCOUNT_TOKEN, GH_TOKEN, NOTIFY_GH_TOKEN
+# or cookie); only a remote install keeps the cookie.
 # Run it under `heavy` (release build plus ~300 MB of xz decode). Exit 0 only on a zero diff.
 set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 MAIN="${MAIN_CHECKOUT:-$HOME/.leo/agents/ondevice-swift}"
 XIP="${1:-$MAIN/downloads/Xcode_27.2.xip}"
-SLICE="${2:-$MAIN/work/dist/slice/iphoneos}"
-INDEX="$REPO/scripts/sdk-index/iphoneos-27.2.json"
+SLICE="${2:-${SLICE:-$MAIN/work/dist/slice/iphoneos}}"
+XIP_URL="${XIP_URL:-}"
+COOKIE_ENV="${COOKIE_ENV:-APPLE_DOWNLOAD_COOKIE}"
+INDEX="$REPO/scripts/sdk-index/$(python3 -I "$REPO/scripts/sdk-index/pins.py" read iphoneos resourceName).json"
 OUT="${OUT:-$(mktemp -d "${TMPDIR:-/tmp}/sdk-e2e.XXXXXX")}"
 STATS="$OUT/.server-stats.json"
-[ -r "$XIP" ] || { echo "error: no .xip at $XIP" >&2; exit 2; }
-[ -d "$SLICE" ] || { echo "error: no slice at $SLICE" >&2; exit 2; }
+if [ -n "$XIP_URL" ]; then
+  [ -n "${!COOKIE_ENV:-}" ] || { echo "error: XIP_URL needs the download cookie in \$$COOKIE_ENV (run under with-apple-cookie)" >&2; exit 2; }
+else
+  [ -r "$XIP" ] || { echo "error: no .xip at $XIP" >&2; exit 2; }
+fi
+[ "$SLICE" = - ] || [ -d "$SLICE" ] || { echo "error: no slice at $SLICE" >&2; exit 2; }
+
+# Least privilege: no step sees the job's 1Password, GitHub or notify tokens, and only the install that
+# fetches from Apple sees the download cookie (builds, compiles and sample runs execute code that can read env).
+NO_TOKENS=(env -u OP_SERVICE_ACCOUNT_TOKEN -u GH_TOKEN -u NOTIFY_GH_TOKEN)
+NO_SECRETS=("${NO_TOKENS[@]}" -u "$COOKIE_ENV")
+if [ -n "$XIP_URL" ]; then FETCH_ENV=("${NO_TOKENS[@]}"); else FETCH_ENV=("${NO_SECRETS[@]}"); fi
 
 SERVER_PID=""
 cleanup() {
@@ -30,36 +47,70 @@ cleanup() {
 trap cleanup EXIT
 
 echo "== build SDKFetchE2E (release)"
-(cd "$REPO/host/EditRunKit" && swift build -c release --product SDKFetchE2E 2>&1 | tail -1)
-TOOL="$(cd "$REPO/host/EditRunKit" && swift build -c release --show-bin-path)/SDKFetchE2E"
+(cd "$REPO/host/EditRunKit" && "${NO_SECRETS[@]}" swift build -c release --product SDKFetchE2E 2>&1 | tail -1)
+TOOL="$(cd "$REPO/host/EditRunKit" && "${NO_SECRETS[@]}" swift build -c release --show-bin-path)/SDKFetchE2E"
 
-echo "== serve $XIP"
-FIFO="$OUT/.ready"
-mkfifo "$FIFO"
-python3 -I "$REPO/scripts/sdk-index/range_server.py" --file "$XIP" --stats "$STATS" > "$FIFO" &
-SERVER_PID=$!
-read -r READY PORT < "$FIFO"
-[ "$READY" = READY ] || { echo "error: range server didn't start" >&2; exit 3; }
+if [ -n "$XIP_URL" ]; then
+  echo "== install from ${XIP_URL%%\?*}"
+  XIP_ARGS=(--url "$XIP_URL" --cookie-env "$COOKIE_ENV")
+else
+  echo "== serve $XIP"
+  FIFO="$OUT/.ready"
+  mkfifo "$FIFO"
+  python3 -I "$REPO/scripts/sdk-index/range_server.py" --file "$XIP" --stats "$STATS" > "$FIFO" &
+  SERVER_PID=$!
+  read -r READY PORT < "$FIFO"
+  [ "$READY" = READY ] || { echo "error: range server didn't start" >&2; exit 3; }
+  XIP_ARGS=(--url "http://127.0.0.1:$PORT/Xcode_27.2.xip")
+fi
 
 echo "== install into $OUT"
 START=$(python3 -c 'import time; print(time.time())')
-/usr/bin/time -l "$TOOL" --url "http://127.0.0.1:$PORT/Xcode_27.2.xip" --index "$INDEX" --out "$OUT" \
+/usr/bin/time -l "${FETCH_ENV[@]}" "$TOOL" "${XIP_ARGS[@]}" --index "$INDEX" --out "$OUT" \
   --profile "${PROFILE:-device}" ${CONCURRENCY:+--concurrency "$CONCURRENCY"} ${WINDOW_MB:+--window-mb "$WINDOW_MB"} \
   2> "$OUT/.time.txt"
 END=$(python3 -c 'import time; print(time.time())')
-kill -TERM "$SERVER_PID"; wait "$SERVER_PID" 2>/dev/null || true; SERVER_PID=""
+if [ -n "$SERVER_PID" ]; then kill -TERM "$SERVER_PID"; wait "$SERVER_PID" 2>/dev/null || true; SERVER_PID=""; fi
 
 INSTALLED="$(ls -d "$OUT"/iphoneos-* | head -1)"
-echo "== diff $INSTALLED vs $SLICE"
-if diff -r --no-dereference -x .slice-files.txt -x .sdk-manifest.json "$INSTALLED" "$SLICE"; then
-  DIFF=0; echo "zero diff"
+DIFF=0
+if [ "$SLICE" = - ]; then
+  echo "== no reference slice: byte diff skipped"
 else
-  DIFF=1; echo "DIFF FOUND"
+  echo "== diff $INSTALLED vs $SLICE"
+  if diff -r --no-dereference -x .slice-files.txt -x .sdk-manifest.json "$INSTALLED" "$SLICE"; then
+    echo "zero diff"
+  else
+    DIFF=1; echo "DIFF FOUND"
+  fi
 fi
 
+# Compile the samples against the installed SDK. Toolchain: Xcode's own swift-frontend and linker (the
+# vendored on-device toolchain's host build isn't used here, so a toolchain-vs-SDK mismatch shows only as
+# far as Xcode's frontend can tell; the PR notes this gap).
+if [ "$SLICE" = - ]; then
+  SDK_VERSION="$(python3 -I "$REPO/scripts/sdk-index/pins.py" read iphoneos sdkVersion)"
+  echo "== compile samples against $INSTALLED (Xcode $(xcrun -f swift-frontend 2>/dev/null | sed 's|.*/Xcode[^/]*/|Xcode/|'))"
+  for sample in app macros; do
+    if "${NO_SECRETS[@]}" SDKDIR="$INSTALLED" SDK_VER="$SDK_VERSION" "$REPO/scripts/dryrun.sh" ios "$sample" "$OUT/compile-$sample" cold > "$OUT/compile-$sample.log" 2>&1; then
+      echo "compile $sample: ok"
+    else
+      echo "compile $sample: FAIL"; tail -20 "$OUT/compile-$sample.log"; DIFF=1
+    fi
+  done
+  GUEST_TESTS="$REPO/scripts/sim-guest-tests.sh"
+  if [ -x "$GUEST_TESTS" ]; then
+    "${NO_SECRETS[@]}" SDKDIR="$INSTALLED" "$GUEST_TESTS" && echo "guest-tests sample: ok" || { echo "guest-tests sample: FAIL"; DIFF=1; }
+  else
+    echo "guest-tests sample: skipped (not on main)"
+  fi
+fi
+echo "VERIFY RESULT: $([ "$DIFF" = 0 ] && echo pass || echo fail)"
+
+[ -n "$XIP_URL" ] && STATS=""
 python3 -I - "$STATS" "$OUT/.time.txt" "$START" "$END" <<'PY'
 import json, re, sys
-stats = json.load(open(sys.argv[1]))
+stats = json.load(open(sys.argv[1])) if sys.argv[1] else {'requests': '-', 'statuses': '-', 'with_cookie': '-', 'bytes_served': 0}
 time_txt = open(sys.argv[2]).read()
 peak = re.search(r"(\d+)\s+peak memory footprint", time_txt)
 rss = re.search(r"(\d+)\s+maximum resident set size", time_txt)

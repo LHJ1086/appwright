@@ -1,8 +1,21 @@
 # SDK index format (v1)
 
-One index per Xcode release, built on a Mac by `scripts/sdk-index/build_sdk_index.py` from the
-.xip and the reference slice (`work/dist/slice/iphoneos`). It holds offsets and hashes, never
+One index per component per Xcode release, built on a Mac by `scripts/sdk-index/build_sdk_index.py`
+from the .xip and, for the first SDK index, the reference slice (`work/dist/slice/iphoneos`). It holds offsets and hashes, never
 Apple file content. The app pins the sha256 of the exact bytes in `SDKCatalog`.
+
+## Components
+Format 1 holds two kinds of index, told apart only by the file name and the app's pin (no new key):
+- **sdk**, `iphoneos-<ver>.json`: the `iPhoneOS.sdk` slice. `sdkPrefix` is the SDK dir. Its entry set comes
+  from a slice (`--slice-dir`) or from the previous index (`--from-index`, with a paths-only `--report` of
+  files that went missing or changed).
+- **testing**, `iphoneos-<ver>-testing.json`: Swift Testing (`--component testing`). `sdkPrefix` is the
+  platform's Developer dir (`…/iPhoneOS.platform/Developer`, the parent of `SDKs`), and entry paths are
+  relative to it. The files are chosen from the archive by the globs in `components.py`; archive
+  symlinks they match become file entries with `src`, and the directories are the files' parents.
+
+Both builds take the same `Scan` of the .xip, so a driver can build them from one pass. `build_sdk_index.py --xip` takes a path or an https URL
+(`http_range.py`, with the Apple cookie from the `APPLE_DOWNLOAD_COOKIE` environment variable).
 
 ## Encoding
 Canonical JSON: UTF-8, sorted keys, no whitespace (`json.dumps(sort_keys=True,
