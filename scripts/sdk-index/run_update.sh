@@ -77,7 +77,7 @@ supervised "$HERE/with-apple-cookie" "$HERE/build_verify.sh" "$WORK" "$BASE" \
 echo "== open PR${DRY:+ (dry run)}"
 PR_ARGS=(--detect "$WORK/detect.json" --sdk-index "$WORK/out/iphoneos-$SDK_VERSION.json"
          --testing-index "$WORK/out/iphoneos-$SDK_VERSION-testing.json" --report "$WORK/report.json"
-         --verify-log "$WORK/verify.log" --base "$BASE")
+         --verify-log "$WORK/verify.log" --toolchain "$WORK/toolchain.json" --base "$BASE")
 [ -z "$DRY" ] || PR_ARGS+=(--dry-run)
 if [ -n "$DRY" ]; then python3 -I "$HERE/open_pr.py" "${PR_ARGS[@]}" || fail "open_pr failed"
 else with_gh_token python3 -I "$HERE/open_pr.py" "${PR_ARGS[@]}" || fail "open_pr failed"; fi

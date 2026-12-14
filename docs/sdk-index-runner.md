@@ -72,6 +72,12 @@ Back to dry runs: `gh variable delete SDK_INDEX_LIVE --repo blackpaw-studio/appw
 
 Lint after any edit: `actionlint -config-file scripts/sdk-index/companion/actionlint.yaml scripts/sdk-index/companion/sdk-index.yml` (the config declares the Ghast label).
 
+## Verification output and the toolchain check
+
+When a sample compile fails, `sdk-e2e.sh` prints the compile log's `error:` lines (plus their `note:`/context lines, capped at 40) before a short tail, and `open_pr.py` puts the same diagnostics ahead of the tail in the PR's log block. `/usr/bin/time -l` stats are dropped from both; the full logs stay in the run's work dir (`KEEP=1`). Logic: `diagnostics.py`.
+
+`sdk-e2e.sh` also runs `toolchain_check.py` on the installed SDK (when `TOOLCHAIN_REPORT` is set, as `build_verify.sh` does) and writes `toolchain.json`. It compares the `swift-compiler-version` header of the SDK's swiftinterfaces with `ToolchainInfo.swiftVersion` in `BuildArgs.swift` (parsed, not copied). If the SDK's compiler is newer, the PR is a draft titled "... (needs toolchain bump)" and its body starts with "Built by swiftlang-A; the app's compiler is swiftlang-B. Moving to this SDK needs an app release with a rebuilt toolchain." This holds even when verify passed, because verify uses the runner's Xcode. If it can't be determined, the body gets a warning line and nothing else changes.
+
 ## Failure reporting
 
 `run_update.sh` reports a failure once (job log plus an issue in the companion repo), including TERM/INT (the 120-minute job timeout, a cancel). A final `if: failure() || cancelled()` step files an issue for anything that bypassed the script (preflight, install, checkout), unless the script already left the `$RUNNER_TEMP/sdk-index-notified` marker. The marker is written before the issue is filed, so one run files at most one issue. It is per job: there is no state across runs, so a failure every week files an issue every week.

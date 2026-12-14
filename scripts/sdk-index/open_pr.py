@@ -2,7 +2,7 @@
 """Open the PR that adds a new SDK index (and Testing index) to the public repo.
 
 usage: open_pr.py --detect <json> --sdk-index <json> --testing-index <json> --report <json> --verify-log <file>
-                  [--dry-run] [--repo OWNER/NAME] [--scratch-root DIR] [--base REF]
+                  [--toolchain <json>] [--dry-run] [--repo OWNER/NAME] [--scratch-root DIR] [--base REF]
 
 Makes a scratch worktree at origin/main on branch sdk-index/<ref>, copies in the index files, moves the SDK
 pin with pins.py, commits, checks that the branch is exactly one commit that touches only the expected paths,
@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import Callable, Mapping, Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import diagnostics  # noqa: E402
 import pins  # noqa: E402
 
 DEFAULT_REPO = "blackpaw-studio/appwright"
@@ -57,6 +58,7 @@ class Inputs:
     testing_path: Path
     report: Mapping
     verify_log: str
+    toolchain: Optional[Mapping] = None  # toolchain_check.py's result; None when the caller has none
 
 
 @dataclass(frozen=True)
@@ -106,8 +108,27 @@ def redact_home(text: str) -> str:
 
 
 def _log_tail(log_text: str) -> str:
-    tail = "\n".join(log_text.splitlines()[-LOG_TAIL_LINES:])
-    return _plain_log(redact_home(tail[-MAX_LOG_TAIL_CHARS:]))
+    """The compiler's diagnostics first, then the end of the log without `time -l` stats."""
+    return _plain_log(redact_home(diagnostics.failure_report(log_text, LOG_TAIL_LINES)[-MAX_LOG_TAIL_CHARS:]))
+
+
+def needs_toolchain_bump(toolchain: Optional[Mapping]) -> bool:
+    return bool(toolchain) and toolchain.get("status") == "newer"
+
+
+def toolchain_note(toolchain: Optional[Mapping]) -> str:
+    """What leads the body: the bump explanation, or a warning when the comparison couldn't be made."""
+    if not toolchain:
+        return ""
+    if needs_toolchain_bump(toolchain):
+        return (f"Built by {_plain(toolchain['sdkCompiler'])}; the app's compiler is {_plain(toolchain['appCompiler'])}. "
+                "Moving to this SDK needs an app release with a rebuilt toolchain.\n\n"
+                "This holds even if verification passed: verification compiles with the runner's Xcode, not the app's "
+                "frontend.\n\n")
+    if toolchain.get("status") == "unknown":
+        return (f"**Warning:** Could not compare the SDK's compiler with the app's ({_plain(str(toolchain.get('reason', 'unknown')))}). "
+                "Check the toolchain by hand before merging.\n\n")
+    return ""
 
 
 def _plain_log(text: str) -> str:
@@ -158,8 +179,8 @@ def render_body(inputs: Inputs, verified: bool, has_testing_pin: bool = False) -
         log_section = ""
     else:
         verification = ("**Verification failed. This PR is a draft.** A toolchain or SDK mismatch is the usual cause; "
-                        "see the log tail below.")
-        log_section = f"<details>\n<summary>Verification log (tail)</summary>\n\n```\n{_log_tail(inputs.verify_log)}\n```\n\n</details>"
+                        "see the diagnostics and log tail below.")
+        log_section = f"<details>\n<summary>Verification log (diagnostics, then tail)</summary>\n\n```\n{_log_tail(inputs.verify_log)}\n```\n\n</details>"
     pin_note = "" if has_testing_pin else (f"The Testing index (`{testing_name}`) is added but not pinned in the app yet.")
     d = inputs.detect
     n = rc_number(d)
@@ -167,7 +188,7 @@ def render_body(inputs: Inputs, verified: bool, has_testing_pin: bool = False) -
         f"**This is a release candidate (RC {n}), not a final Xcode release.** Merging pins the app to the RC's SDK "
         "index. A newer RC or the final will replace this PR automatically.\n\n")
     return string.Template(TEMPLATE.read_text()).substitute(
-        rc_banner=rc_banner, verification=verification, xcode_version=_plain(d["xcodeVersion"]), xcode_build=_plain(d["xcodeBuild"]),
+        toolchain_note=toolchain_note(inputs.toolchain), rc_banner=rc_banner, verification=verification, xcode_version=_plain(d["xcodeVersion"]), xcode_build=_plain(d["xcodeBuild"]),
         sdk_version=_plain(d["sdkVersion"]), url=_plain(d["url"]), xip_size=f"{sdk['xip']['size']:,}",
         index_rows="\n".join([_index_row(sdk_name, sdk), _index_row(testing_name, testing)]),
         pin_note=pin_note, report=report, log_section=log_section).strip() + "\n"
@@ -200,13 +221,14 @@ class Plan:
 
 
 def plan_commands(inputs: Inputs, repo_root: Path, scratch: Path, repo: str, draft: bool, body_file: Path,
-                  base: str = BASE) -> Plan:
+                  base: str = BASE, needs_bump: bool = False) -> Plan:
     d = inputs.detect
     branch = f"sdk-index/{d['ref']}"
     sdk_name, testing_name = file_names(d)
     sha = hashlib.sha256(inputs.sdk_path.read_bytes()).hexdigest()
     index_dir, catalog = scratch / INDEX_DIR, scratch / CATALOG_PATH
     title = f"chore: SDK index for Xcode {release_label(d)} ({d['xcodeBuild']})"
+    title += " (needs toolchain bump)" if needs_bump else ""
     git = ["git", "-C", str(repo_root)]
     pr = ["gh", "pr", "create", "--repo", repo, "--base", "main", "--head", branch, "--title", title,
           "--body-file", str(body_file)]
@@ -297,7 +319,9 @@ def run(inputs: Inputs, *, dry_run: bool, runner: Callable[[Command, Mapping], N
     body = render_body(inputs, verified, has_testing_pin)
     scratch = scratch_root / f"sdk-index-{d['ref']}"
     body_file = scratch_root / f"sdk-index-{d['ref']}.body.md"
-    plan = plan_commands(inputs, repo_root, scratch, repo, draft=not verified, body_file=body_file, base=base)
+    bump = needs_toolchain_bump(inputs.toolchain)
+    plan = plan_commands(inputs, repo_root, scratch, repo, draft=not verified or bump, body_file=body_file, base=base,
+                         needs_bump=bump)
     commands = plan.all
     if dry_run:
         try:
@@ -331,7 +355,7 @@ def run(inputs: Inputs, *, dry_run: bool, runner: Callable[[Command, Mapping], N
         for argv in plan.cleanup:
             _tolerant(runner, argv, plain_env)
         body_file.unlink(missing_ok=True)
-    out(f"opened {'draft ' if not verified else ''}PR for {plan.branch}")
+    out(f"opened {'draft ' if not verified or bump else ''}PR for {plan.branch}")
     close_superseded(runner, query, repo, d, plan.branch, with_token, out)
     return Result("opened", tuple(tuple(c) for c in commands), body)
 
@@ -358,6 +382,7 @@ def main(argv=None) -> int:
     ap.add_argument("--testing-index", required=True, type=Path)
     ap.add_argument("--report", required=True, type=Path)
     ap.add_argument("--verify-log", required=True, type=Path)
+    ap.add_argument("--toolchain", type=Path, help="toolchain_check.py's JSON; a missing file counts as unknown")
     ap.add_argument("--repo", default=DEFAULT_REPO)
     ap.add_argument("--scratch-root", type=Path, default=Path(os.environ.get("TMPDIR", "/tmp")))
     ap.add_argument("--base", default=BASE, help="ref the PR branches from and is compared with (default origin/main)")
@@ -366,7 +391,8 @@ def main(argv=None) -> int:
     repo_root = Path(__file__).resolve().parents[2]
     try:
         inputs = Inputs(json.loads(args.detect.read_text()), args.sdk_index, args.testing_index,
-                        json.loads(args.report.read_text()), args.verify_log.read_text(errors="replace"))
+                        json.loads(args.report.read_text()), args.verify_log.read_text(errors="replace"),
+                        _read_toolchain(args.toolchain))
         if not inputs.detect:
             print("nothing to do: no new release")
             return 0
@@ -380,6 +406,15 @@ def main(argv=None) -> int:
         print(f"error: {_scrub(str(e), os.environ.get('GH_TOKEN', ''))}", file=sys.stderr)
         return 1
     return 0
+
+
+def _read_toolchain(path: Optional[Path]) -> Optional[dict]:
+    if path is None:
+        return None
+    try:
+        return json.loads(path.read_text())
+    except (OSError, ValueError):
+        return {"status": "unknown", "reason": f"no toolchain check result at {path.name}"}
 
 
 def _read_main_at(repo_root: Path, base: str, rel: str) -> Optional[bytes]:
