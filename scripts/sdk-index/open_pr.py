@@ -118,6 +118,20 @@ def file_names(detect: Mapping) -> tuple[str, str]:
     return f"iphoneos-{detect['sdkVersion']}.json", f"iphoneos-{detect['sdkVersion']}-testing.json"
 
 
+RC_REF_RE = re.compile(r"-rc(\d+)$")
+
+
+def rc_number(detect: Mapping) -> Optional[int]:
+    """The candidate number when detect's ref names a release candidate (<version>-rc<N>), else None."""
+    m = RC_REF_RE.search(detect["ref"])
+    return int(m.group(1)) if m else None
+
+
+def release_label(detect: Mapping) -> str:
+    n = rc_number(detect)
+    return detect["xcodeVersion"] if n is None else f"{detect['xcodeVersion']} release candidate {n}"
+
+
 def render_body(inputs: Inputs, verified: bool, has_testing_pin: bool = False) -> str:
     sdk, testing = (json.loads(p.read_bytes()) for p in (inputs.sdk_path, inputs.testing_path))
     sdk_name, testing_name = file_names(inputs.detect)
@@ -138,8 +152,12 @@ def render_body(inputs: Inputs, verified: bool, has_testing_pin: bool = False) -
         log_section = f"<details>\n<summary>Verification log (tail)</summary>\n\n```\n{_log_tail(inputs.verify_log)}\n```\n\n</details>"
     pin_note = "" if has_testing_pin else (f"The Testing index (`{testing_name}`) is added but not pinned in the app yet.")
     d = inputs.detect
+    n = rc_number(d)
+    rc_banner = "" if n is None else (
+        f"**This is a release candidate (RC {n}), not a final Xcode release.** Merging pins the app to the RC's SDK "
+        "index. The final release of this version gets its own PR; merge that one after it to replace this index.\n\n")
     return string.Template(TEMPLATE.read_text()).substitute(
-        verification=verification, xcode_version=_plain(d["xcodeVersion"]), xcode_build=_plain(d["xcodeBuild"]),
+        rc_banner=rc_banner, verification=verification, xcode_version=_plain(d["xcodeVersion"]), xcode_build=_plain(d["xcodeBuild"]),
         sdk_version=_plain(d["sdkVersion"]), url=_plain(d["url"]), xip_size=f"{sdk['xip']['size']:,}",
         index_rows="\n".join([_index_row(sdk_name, sdk), _index_row(testing_name, testing)]),
         pin_note=pin_note, report=report, log_section=log_section).strip() + "\n"
@@ -178,7 +196,7 @@ def plan_commands(inputs: Inputs, repo_root: Path, scratch: Path, repo: str, dra
     sdk_name, testing_name = file_names(d)
     sha = hashlib.sha256(inputs.sdk_path.read_bytes()).hexdigest()
     index_dir, catalog = scratch / INDEX_DIR, scratch / CATALOG_PATH
-    title = f"chore: SDK index for Xcode {d['xcodeVersion']} ({d['xcodeBuild']})"
+    title = f"chore: SDK index for Xcode {release_label(d)} ({d['xcodeBuild']})"
     git = ["git", "-C", str(repo_root)]
     pr = ["gh", "pr", "create", "--repo", repo, "--base", "main", "--head", branch, "--title", title,
           "--body-file", str(body_file)]

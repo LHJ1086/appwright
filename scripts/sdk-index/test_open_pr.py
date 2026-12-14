@@ -74,6 +74,18 @@ class BodyTests(Fixture):
         self.assertIn("Verification passed", body)
         self.assertNotIn("draft", body.lower())
 
+    def test_an_rc_says_release_candidate_in_the_body_and_a_final_does_not(self):
+        body = O.render_body(self.inputs(), verified=True)
+        self.assertIn("release candidate", body.lower())
+        self.assertIn("RC 1", body)
+        final = {**DETECT, "ref": "27.3", "xcodeBuild": "27C50"}
+        self.assertNotIn("candidate", O.render_body(self.inputs(detect=final), verified=True).lower())
+
+    def test_a_final_keeps_the_plain_title(self):
+        final = {**DETECT, "ref": "27.3", "xcodeBuild": "27C50"}
+        flat = [" ".join(c) for c in self.go(detect=final).commands]
+        self.assertTrue(any("chore: SDK index for Xcode 27.3 (27C50)" in l for l in flat))
+
     def test_a_failed_verification_uses_draft_wording_and_a_collapsed_log_tail(self):
         log = "\n".join(f"line {i}" for i in range(500)) + "\nVERIFY RESULT: fail\n"
         body = O.render_body(self.inputs(verify=log), verified=False)
@@ -123,7 +135,7 @@ class PlanTests(Fixture):
         cmds = [c for c in self.go(dry_run=True).commands]
         flat = [" ".join(c) for c in cmds]
         wanted = ["fetch origin main", "worktree add -b sdk-index/27.3-rc1",
-                  "pins.py update iphoneos --sdk-version 27.3", "chore: SDK index for Xcode 27.3 (27C47)",
+                  "pins.py update iphoneos --sdk-version 27.3", "chore: SDK index for Xcode 27.3 release candidate 1 (27C47)",
                   "push --force https://github.com/blackpaw-studio/appwright.git sdk-index/27.3-rc1",
                   "gh pr create --repo blackpaw-studio/appwright --base main --head sdk-index/27.3-rc1"]
         for w in wanted:
