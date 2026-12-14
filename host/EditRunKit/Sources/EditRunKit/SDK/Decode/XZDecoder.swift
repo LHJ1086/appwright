@@ -35,7 +35,7 @@ final class XZDecoder {
         output.deallocate()
     }
 
-    /// Decodes as much of `bytes` as possible, emitting output in pieces of at most 64 KB.
+    /// Decodes as much of `bytes` as possible, emitting output in pieces of at most `outputCapacity` bytes.
     func feed(_ bytes: UnsafeRawBufferPointer, emit: (UnsafeRawBufferPointer) throws -> Void) throws {
         guard let base = bytes.baseAddress, !bytes.isEmpty else { return }
         guard !ended else { throw Failure.trailingData }
