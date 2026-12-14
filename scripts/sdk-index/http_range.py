@@ -23,6 +23,7 @@ MAX_REDIRECTS = 5
 MAX_RETRIES = 3
 RETRY_BACKOFF_S = 2.0
 SOCKET_TIMEOUT_S = 60.0
+MAX_DISCARD_BYTES = 64 << 10  # largest redirect body read to keep a connection
 REDIRECTS = {301, 302, 303, 307, 308}
 CONTENT_RANGE_RE = re.compile(r"bytes (\d+)-(\d+)/(\d+)")
 
@@ -123,42 +124,58 @@ class HTTPRangeReader:
             try:
                 conn.request("GET", target, headers=headers)
                 resp = conn.getresponse()
-                try:
-                    body = resp.read()
-                except http.client.IncompleteRead as e:
-                    self._drop(parts)
-                    raise X.FormatError(f"short body at {start} from {_where(parts)}: "
-                                        f"{len(e.partial)} bytes") from None
+                if resp.status in REDIRECTS:
+                    self._skip_small_body(resp, parts)
+                    loc = resp.getheader("Location")
+                    if not loc:
+                        raise X.FormatError(f"redirect without Location from {_where(parts)}")
+                    url = urljoin(url, loc)
+                    continue
+                self._check_headers(resp, parts, start, end)  # before any body byte is read
+                body = resp.read(end - start + 1)
             except (OSError, http.client.HTTPException) as e:
                 self._drop(parts)
                 raise _Transient(f"connection failed ({type(e).__name__}) at {start}") from None
-            if resp.status in REDIRECTS:
-                loc = resp.getheader("Location")
-                if not loc:
-                    raise X.FormatError(f"redirect without Location from {_where(parts)}")
-                url = urljoin(url, loc)
-                continue
-            return self._check(resp, body, parts, start, end)
+            except (X.FormatError, AuthError, _Transient):
+                self._drop(parts)  # the unread body would poison the keep-alive connection
+                raise
+            if len(body) != end - start + 1:
+                self._drop(parts)
+                raise X.FormatError(f"short body at {start} from {_where(parts)}: {len(body)}/{end - start + 1}")
+            return body
         raise X.FormatError(f"more than {MAX_REDIRECTS} redirects from {_where(urlsplit(self._url))}")
 
-    def _check(self, resp, body: bytes, parts, start: int, end: int) -> bytes:
+    def _skip_small_body(self, resp, parts) -> None:
+        """Keep the connection after a redirect only if its body is small and fully read."""
+        n = resp.length
+        if n is not None and n <= MAX_DISCARD_BYTES:
+            resp.read(n)
+        else:
+            self._drop(parts)
+
+    def _check_headers(self, resp, parts, start: int, end: int) -> None:
+        """Validate the status line and headers of the final response; raises before the body is read."""
         where = _where(parts)
         if resp.status in (401, 403):
-            self._drop(parts)
             raise AuthError(f"HTTP {resp.status} from {where}: sign-in expired or not allowed")
         if resp.status >= 500:
-            self._drop(parts)
             raise _Transient(f"HTTP {resp.status} from {where}")
         if resp.status != 206:
             raise X.FormatError(f"HTTP {resp.status} for a Range request to {where} (want 206)")
-        m = CONTENT_RANGE_RE.fullmatch(resp.getheader("Content-Range") or "")
+        header = resp.getheader("Content-Range") or ""
+        m = CONTENT_RANGE_RE.fullmatch(header)
         if not m or (int(m.group(1)), int(m.group(2))) != (start, end):
-            raise X.FormatError(f"Content-Range {resp.getheader('Content-Range')!r} does not match "
-                                f"bytes {start}-{end} from {where}")
-        if len(body) != end - start + 1:
-            raise X.FormatError(f"short body at {start} from {where}: {len(body)}/{end - start + 1}")
-        self._total = int(m.group(3))
-        return body
+            raise X.FormatError(f"Content-Range {header!r} does not match bytes {start}-{end} from {where}")
+        total = int(m.group(3))
+        if total < end + 1:
+            raise X.FormatError(f"Content-Range total {total} is below the range end {end + 1} from {where}")
+        if resp.getheader("Content-Length") != str(end - start + 1):
+            raise X.FormatError(f"Content-Length {resp.getheader('Content-Length')!r} is not the {end - start + 1} "
+                                f"bytes asked for, from {where}")
+        with self._lock:
+            if self._total is not None and self._total != total:
+                raise X.FormatError(f"Content-Range total changed from {self._total} to {total} ({where})")
+            self._total = total
 
 
 def open_reader(spec: str):

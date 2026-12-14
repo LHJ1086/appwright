@@ -7,6 +7,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest import mock
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -28,6 +29,7 @@ class Served:
     def __init__(self, handler_cls):
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), handler_cls)
         self.server.daemon_threads = True
+        self.server.handle_error = lambda *_a: None  # the client hangs up on purpose in some tests
         self.port = self.server.server_address[1]
         self._thread = threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.01},
                                         daemon=True)  # fast shutdown: the default polls every 0.5 s
@@ -270,6 +272,81 @@ class Faults(CookieEnvMixin, unittest.TestCase):
                 r.read_range(0, 4)
             self.assertNotIn("SECRET", str(cm.exception))
             self.assertEqual((len(calls), len(self.sleeps)), (1, 0))
+
+    def test_a_non_206_is_rejected_from_its_headers_without_reading_a_huge_body(self):
+        # A 200 for a Range request announces the whole 2 GB file; reading it before checking would buffer it.
+        # The server never sends the body, so a client that reads it blocks until the socket timeout.
+        release = threading.Event()
+        self.addCleanup(release.set)
+        for status in (200, 404):
+            def respond(h, status=status):
+                h.send_response(status)
+                h.send_header("Content-Length", str(10 ** 10))
+                h.end_headers()
+                h.wfile.write(b"x" * 1024)
+                h.wfile.flush()
+                release.wait(10)
+
+            with mock.patch.object(H, "SOCKET_TIMEOUT_S", 0.5):
+                with self.assertRaisesRegex(X.FormatError, f"HTTP {status}"):
+                    self.reader_for(respond).read_range(0, 4)
+            self.assertEqual(self.sleeps, [], "a rejected response is not retried")
+
+    def test_a_206_announcing_more_than_the_range_is_rejected_before_reading(self):
+        release = threading.Event()
+        self.addCleanup(release.set)
+
+        def respond(h):
+            h.send_response(206)
+            h.send_header("Content-Range", f"bytes 0-3/{len(self.DATA)}")
+            h.send_header("Content-Length", str(10 ** 10))
+            h.end_headers()
+            h.wfile.write(self.DATA[:4])
+            h.wfile.flush()
+            release.wait(10)
+
+        with mock.patch.object(H, "SOCKET_TIMEOUT_S", 0.5):
+            with self.assertRaisesRegex(X.FormatError, "Content-Length"):
+                self.reader_for(respond).read_range(0, 4)
+
+    def test_a_206_without_a_content_length_is_rejected(self):
+        def respond(h):
+            h.send_response(206)
+            h.send_header("Content-Range", f"bytes 0-3/{len(self.DATA)}")
+            h.send_header("Connection", "close")
+            h.end_headers()
+            h.wfile.write(self.DATA[:4])
+            h.close_connection = True
+
+        with self.assertRaisesRegex(X.FormatError, "Content-Length"):
+            self.reader_for(respond).read_range(0, 4)
+
+    def test_a_total_smaller_than_the_range_end_is_rejected(self):
+        def respond(h):
+            h.send_response(206)
+            h.send_header("Content-Range", "bytes 10-19/15")  # the file would end inside the range
+            h.send_header("Content-Length", "10")
+            h.end_headers()
+            h.wfile.write(self.DATA[10:20])
+
+        with self.assertRaisesRegex(X.FormatError, "total"):
+            self.reader_for(respond).read_range(10, 10)
+
+    def test_a_total_that_changes_between_responses_is_rejected(self):
+        totals = iter([len(self.DATA), len(self.DATA) + 50])
+
+        def respond(h):
+            lo, hi = (int(x) for x in h.headers["Range"].removeprefix("bytes=").split("-"))
+            h.send_response(206)
+            h.send_header("Content-Range", f"bytes {lo}-{hi}/{next(totals)}")
+            h.send_header("Content-Length", str(hi - lo + 1))
+            h.end_headers()
+            h.wfile.write(self.DATA[lo:hi + 1])
+
+        r = self.reader_for(respond)
+        self.assertEqual(r.read_range(0, 4), self.DATA[:4])
+        with self.assertRaisesRegex(X.FormatError, "total"):
+            r.read_range(4, 4)
 
     def test_a_200_for_a_range_request_raises(self):
         def respond(h):
