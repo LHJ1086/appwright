@@ -29,7 +29,7 @@ concurrency:
 
 jobs:
   update:
-    runs-on: [self-hosted, macOS, ARM64, sdk-index]
+    runs-on: blackpaw-macos-tahoe-xcode-27-2 # Ghast: a fresh, ephemeral Tart macOS VM per job
     timeout-minutes: 120
     permissions:
       issues: write # notify.sh files a failure issue here; the token reaches only that script
@@ -41,6 +41,12 @@ jobs:
           ref: main
           fetch-depth: 0 # open_pr cuts its branch from origin/main and verifies in a worktree
           persist-credentials: false
+
+      - name: Preflight the runner image
+        run: scripts/sdk-index/preflight.sh
+
+      - name: Install the pinned 1Password CLI
+        run: scripts/sdk-index/install-op.sh
 
       - name: Pin the blackpaw-fastlane clone
         run: ruby scripts/sdk-index/fastlane_checkout.rb ensure
@@ -54,13 +60,11 @@ jobs:
           IN_INCLUDE_RC: ${{ inputs.include_rc }}
           # dispatch follows its input; a scheduled run is real only once SDK_INDEX_LIVE is 'true'
           IN_DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run || github.event_name != 'workflow_dispatch' && vars.SDK_INDEX_LIVE != 'true' }}
-          PATH: /Users/evan/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
         run: |
           args=()
           [ -z "$IN_VERSION" ] || args+=(--version "$IN_VERSION")
           [ "$IN_INCLUDE_RC" != true ] || args+=(--include-rc)
           if [ "$IN_DRY_RUN" = true ]; then args+=(--dry-run); fi
-          # run_update.sh puts only its CPU-heavy build/verify step in the `heavy` queue
           scripts/sdk-index/run_update.sh ${args[@]+"${args[@]}"}
 
       # run_update.sh reports its own failures and signals; this covers the runner killing the whole script
@@ -71,6 +75,6 @@ jobs:
           NOTIFY_REPO: ${{ github.repository }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          # run_update.sh leaves this marker once it has notified
+          # run_update.sh leaves this marker once it has notified; $RUNNER_TEMP is per job, so it is only ever this run's
           [ ! -e "$RUNNER_TEMP/sdk-index-notified" ] || exit 0
           scripts/sdk-index/notify.sh "the job failed, timed out or was cancelled; run $RUN_URL"

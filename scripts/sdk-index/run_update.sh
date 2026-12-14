@@ -7,7 +7,7 @@
 #   --dry-run   open_pr prints the body and git/gh commands instead of running them (no GitHub token needed)
 #   --base      with --dry-run only: the ref the PR is cut from and compared with (default origin/main)
 # Environment: GH_TOKEN_REF (op:// reference of the PAT; default the job vault's item), NOTIFY_GH_TOKEN and
-# NOTIFY_REPO (see notify.sh), KEEP=1 keeps the work dir. It wraps its own build step in `heavy` (the ~2 GB scan and Swift builds); do not wrap the whole script.
+# NOTIFY_REPO (see notify.sh), KEEP=1 keeps the work dir.
 # Needs OP_SERVICE_ACCOUNT_TOKEN (the job's service account) for `op run`.
 #
 # Order: detect -> (only with work to do) mint the Apple cookie around build_verify.sh -> open_pr. The cookie
@@ -37,14 +37,16 @@ exec > >(tee -a "$WORK/run.log") 2>&1
 git -C "$REPO" worktree prune 2>/dev/null || true  # forget verify worktrees an earlier killed run left behind
 
 # The workflow's last step reports a run that was killed outright; this marker tells it we already notified.
+# $RUNNER_TEMP is per job and the job's VM is deleted afterwards, so there is no cross-run state to clear.
 NOTIFIED_MARKER="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/sdk-index-notified"
 rm -f "$NOTIFIED_MARKER"
 CHILD=""  # the background build; it leads its own process group
 fail() {  # fail <what>: stop the build's whole process group, notify once, stop
   echo "FAILED: $1" >&2
   [ -z "$CHILD" ] || kill -TERM -- "-$CHILD" 2>/dev/null || true
+  [ ! -e "$NOTIFIED_MARKER" ] || exit 1  # a second signal during notify must not file a second issue
+  : > "$NOTIFIED_MARKER" 2>/dev/null || true  # marker first: a kill mid-notify then yields at most zero issues, never two
   "$HERE/notify.sh" "$1" "$WORK/run.log" || true
-  : > "$NOTIFIED_MARKER" 2>/dev/null || true
   exit 1
 }
 # A killed run (the job's timeout or a cancel sends TERM/INT) still reports once: stop the build, then fail.
@@ -69,11 +71,7 @@ fi
 SDK_VERSION="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["sdkVersion"])' "$WORK/detect.json")"
 
 echo "== build and verify (Apple cookie minted for this step only)"
-# Only the CPU-heavy part waits in the `heavy` queue: the cookie mint (op, a possible SMS wait) runs outside it,
-# and heavy's wall cap (100 min) ends before the job's 120-minute timeout, so a kill is reported by this script.
-HEAVY=(); command -v heavy > /dev/null 2>&1 && HEAVY=(heavy)
-HEAVY_MAX_MIN="${HEAVY_MAX_MIN:-100}" HEAVY_IDLE_MIN="${HEAVY_IDLE_MIN:-20}" \
-  supervised "$HERE/with-apple-cookie" ${HEAVY[@]+"${HEAVY[@]}"} "$HERE/build_verify.sh" "$WORK" "$BASE" \
+supervised "$HERE/with-apple-cookie" "$HERE/build_verify.sh" "$WORK" "$BASE" \
   || fail "building the indexes failed (auth, unreachable .xip or a changed archive format)"
 
 echo "== open PR${DRY:+ (dry run)}"
