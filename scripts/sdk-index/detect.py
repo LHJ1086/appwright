@@ -36,6 +36,7 @@ USER_AGENT = "Appwright-sdk-index"
 FEED_TIMEOUT_S = 30
 FINAL_KINDS = ("release", "gm", "gmSeed")
 KIND_RANK = {"final": 2, "rc": 1}
+SKIPPED_SHOWN = 5
 
 
 class DetectError(Exception):
@@ -98,16 +99,18 @@ def detect(rows, *, pinned_sdk_version: str, include_rc: bool, has_pr: Callable[
            log: Callable[[str], None], force_version: Optional[str] = None) -> Optional[Candidate]:
     if not isinstance(rows, list) or not rows:
         raise DetectError(f"xcodereleases.com data.json has no rows; schema last checked {SCHEMA_CHECKED}")
-    parsed = []
+    parsed, skipped = [], []
     for i, raw in enumerate(rows):
         try:
             c = parse_row(raw)
         except ValueError as e:
             label = raw.get("version", {}).get("number") if isinstance(raw, dict) and isinstance(raw.get("version"), dict) else i
-            log(f"skipping row {label}: {e}")
+            skipped.append(f"{label} ({e})")
             continue
         if c is not None:
             parsed.append(c)
+    if skipped:  # old releases legitimately lack an iOS SDK or a download link, so one line, not one per row
+        log(f"skipped {len(skipped)} unusable rows, first: " + "; ".join(skipped[:SKIPPED_SHOWN]))
     if not parsed:
         raise DetectError(f"xcodereleases.com data.json has no usable release rows; schema last checked {SCHEMA_CHECKED}")
     allowed = [c for c in parsed if c.kind == "final" or include_rc or force_version]

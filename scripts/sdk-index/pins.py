@@ -58,7 +58,11 @@ def _matches(text: str) -> dict[str, re.Match]:
 
 
 def read_pins(path: Path = DEFAULT_FILE) -> dict[str, Optional[Pin]]:
-    found = _matches(Path(path).read_text())
+    return read_pins_text(Path(path).read_text())
+
+
+def read_pins_text(text: str) -> dict[str, Optional[Pin]]:
+    found = _matches(text)
     return {name: (Pin(m.group("sdk_name"), m.group("sdk_version"), m.group("index_sha256"),
                        m.group("resource_name")) if (m := found.get(name)) else None)
             for name in NAMES}

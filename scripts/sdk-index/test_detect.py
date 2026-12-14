@@ -66,7 +66,8 @@ class DetectTests(unittest.TestCase):
         logs = []
         c = detect(bad + list(ROWS), pinned="27.0", log=logs.append)
         self.assertEqual(c.xcode_version, "27.2")
-        self.assertGreaterEqual(len(logs), 3)
+        self.assertEqual(len(logs), 1, "one summary line, not one per row")
+        self.assertIn("27.9", logs[0])
 
     def test_a_non_apple_or_plain_http_url_is_rejected(self):
         for url in ("http://download.developer.apple.com/Developer_Tools/Xcode_27.9/Xcode_27.9.xip",
