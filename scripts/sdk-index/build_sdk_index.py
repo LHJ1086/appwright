@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build the SDK index (format 1) for one Xcode .xip: where each slice file sits in the archive.
 
-usage: build_sdk_index.py --xip <local .xip> --url <download url> --slice-dir <dir> --out <json>
+usage: build_sdk_index.py --xip <local .xip or https URL> --url <download url> --slice-dir <dir> --out <json>
            [--workers 8]
 
 The slice dir defines the entry set: every file, dir and symlink under it (lstat, so
@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import Callable, Iterator, Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import http_range as H  # noqa: E402
 import xip_format as X  # noqa: E402
 
 
@@ -297,10 +298,10 @@ def main(argv=None) -> int:
     def log(msg: str) -> None:
         print(msg, file=sys.stderr, flush=True)
 
-    reader = X.LocalFile(args.xip)
+    reader = H.open_reader(args.xip)
     try:
         index = build_index(reader, args.url, Path(args.slice_dir), workers=args.workers, log=log)
-    except (IndexError_, X.FormatError) as e:
+    except (IndexError_, X.FormatError, H.AuthError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
     finally:
