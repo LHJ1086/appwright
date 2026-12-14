@@ -2,11 +2,14 @@
 """Is the SDK's swiftinterface compiler newer than the compiler the app ships?
 
 usage: toolchain_check.py --sdk-dir <installed SDK> --build-args <BuildArgs.swift> [--out <json>]
+                          [--verifier app|unavailable] [--verifier-reason <text>]
 
 Reads `// swift-compiler-version: ... (swiftlang-X.Y.Z.a.b ...)` from the SDK's swiftinterface files (a few known
 ones first, then any) and the app's pin (`ToolchainInfo.swiftVersion`) from BuildArgs.swift. Writes JSON
-{status: newer|ok|unknown, sdkCompiler, appCompiler, reason}. A newer SDK compiler means moving to this SDK needs an
-app release with a rebuilt toolchain, whatever the runner's Xcode compiled.
+{status: newer|ok|unknown, sdkCompiler, appCompiler, reason, verifier, verifierReason}. `verifier` says which
+compiler verify used for the samples: `app` (the frontend kit) or `unavailable` (no kit; the default, so a caller that
+forgets to say fails closed). open_pr.py decides from the two: a newer SDK compiler is fine once the app's own compiler
+verified it, and needs a toolchain bump when it didn't.
 """
 from __future__ import annotations
 
@@ -73,8 +76,14 @@ def sdk_version(sdk_dir: Path) -> str:
     return max(found, key=version_key)
 
 
-def check(sdk_dir: Path, build_args_text: str) -> dict:
-    result: dict = {"status": "unknown", "sdkCompiler": None, "appCompiler": None, "reason": ""}
+NO_KIT_REASON = "no frontend kit was given to verify"
+
+
+def check(sdk_dir: Path, build_args_text: str, verifier: str = "unavailable", verifier_reason: str = "") -> dict:
+    if verifier == "unavailable" and not verifier_reason:
+        verifier_reason = NO_KIT_REASON
+    result: dict = {"status": "unknown", "sdkCompiler": None, "appCompiler": None, "reason": "",
+                    "verifier": verifier, "verifierReason": verifier_reason}
     try:
         result["appCompiler"] = pinned_version(build_args_text)
         result["sdkCompiler"] = sdk_version(sdk_dir)
@@ -90,13 +99,15 @@ def main(argv=None) -> int:
     ap.add_argument("--sdk-dir", required=True, type=Path)
     ap.add_argument("--build-args", required=True, type=Path)
     ap.add_argument("--out", type=Path)
+    ap.add_argument("--verifier", choices=("app", "unavailable"), default="unavailable")
+    ap.add_argument("--verifier-reason", default="")
     args = ap.parse_args(argv)
     try:
         text = args.build_args.read_text()
     except OSError as e:
         text = ""
         print(f"warning: {e}", file=sys.stderr)
-    out = json.dumps(check(args.sdk_dir, text), sort_keys=True)
+    out = json.dumps(check(args.sdk_dir, text, args.verifier, args.verifier_reason), sort_keys=True)
     (args.out.write_text(out + "\n") if args.out else print(out))
     return 0
 

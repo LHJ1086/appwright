@@ -80,6 +80,30 @@ class CheckTests(unittest.TestCase):
                 "--out", str(out)])
         self.assertEqual(json.loads(out.read_text())["status"], "newer")
 
+    def run_cli(self, *extra):
+        out = Path(tempfile.mkdtemp()) / "t.json"
+        self.addCleanup(shutil.rmtree, out.parent)
+        T.main(["--sdk-dir", str(self.sdk("Swift-same.swiftinterface")), "--build-args", str(FIX / "BuildArgs.swift"),
+                "--out", str(out), *extra])
+        return json.loads(out.read_text())
+
+    def test_the_report_says_the_app_compiler_verified_only_when_told_so(self):
+        r = self.run_cli("--verifier", "app")
+        self.assertEqual((r["verifier"], r["verifierReason"]), ("app", ""))
+
+    def test_the_report_defaults_to_the_kit_being_unavailable(self):
+        r = self.run_cli()
+        self.assertEqual(r["verifier"], "unavailable")
+        self.assertTrue(r["verifierReason"])
+
+    def test_an_unavailable_verifier_carries_its_reason_and_the_comparison_still_runs(self):
+        r = self.run_cli("--verifier", "unavailable", "--verifier-reason", "hash mismatch")
+        self.assertEqual((r["verifier"], r["verifierReason"], r["status"]), ("unavailable", "hash mismatch", "ok"))
+
+    def test_an_unknown_comparison_still_records_the_verifier(self):
+        r = T.check(Path("/nonexistent-sdk"), "", verifier="app")
+        self.assertEqual((r["status"], r["verifier"]), ("unknown", "app"))
+
 
 if __name__ == "__main__":
     unittest.main()

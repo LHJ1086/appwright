@@ -133,28 +133,46 @@ def large_addition_note(report: Mapping) -> str:
             "full: review the list below and decide whether to merge.\n\n")
 
 
-def needs_toolchain_bump(toolchain: Optional[Mapping]) -> bool:
-    return bool(toolchain) and toolchain.get("status") == "newer"
-
-
 def toolchain_unverified(toolchain: Optional[Mapping]) -> bool:
     """Fail closed: anything but a definite ok or newer (unknown, missing, malformed) is a draft."""
     return not toolchain or toolchain.get("status") not in ("ok", "newer")
 
 
-def toolchain_note(toolchain: Optional[Mapping]) -> str:
-    """What leads the body: the bump explanation, or a warning when the comparison couldn't be made."""
+def app_compiler_unavailable(toolchain: Optional[Mapping]) -> bool:
+    """The comparison is known, but verify didn't compile with the app's own compiler (frontend kit missing,
+    hash mismatch, none configured). A report without a `verifier` field counts as unavailable."""
+    return not toolchain_unverified(toolchain) and toolchain.get("verifier") != "app"
+
+
+def app_verified(toolchain: Optional[Mapping], verify_passed_: bool) -> bool:
+    """Verify passed with the app's own compiler: the only state that can make a PR ready."""
+    return verify_passed_ and not toolchain_unverified(toolchain) and not app_compiler_unavailable(toolchain)
+
+
+def needs_toolchain_bump(toolchain: Optional[Mapping], verify_passed_: bool) -> bool:
+    """The SDK's compiler is newer than the app's and the app's compiler didn't verify it."""
+    return bool(toolchain) and toolchain.get("status") == "newer" and not app_verified(toolchain, verify_passed_)
+
+
+def toolchain_note(toolchain: Optional[Mapping], verify_passed_: bool) -> str:
+    """What leads the body: how the SDK's compiler compares with the app's and what verify proved."""
     if toolchain_unverified(toolchain):
         toolchain = {**UNKNOWN_TOOLCHAIN, **(toolchain or {}), "status": "unknown"}
-    if needs_toolchain_bump(toolchain):
-        return (f"Built by {_plain(toolchain['sdkCompiler'])}; the app's compiler is {_plain(toolchain['appCompiler'])}. "
-                "Moving to this SDK needs an app release with a rebuilt toolchain.\n\n"
-                "This holds even if verification passed: verification compiles with the runner's Xcode, not the app's "
-                "frontend.\n\n")
-    if toolchain.get("status") == "unknown":
         return (f"**Warning:** Could not compare the SDK's compiler with the app's ({_plain(str(toolchain.get('reason', 'unknown')))}). "
                 "Check the toolchain by hand before merging.\n\n")
-    return ""
+    newer = toolchain["status"] == "newer"
+    sdk, app = (_plain(toolchain.get("sdkCompiler", "?")), _plain(toolchain.get("appCompiler", "?")))
+    if app_compiler_unavailable(toolchain):
+        reason = _plain(str(toolchain.get("verifierReason") or "no reason given"))
+        built = f"Built by {sdk}; the app's compiler is {app}. " if newer else ""
+        return (f"{built}**The app's compiler was not available:** {reason}. Verification could not run with it, "
+                "so this PR is a draft.\n\n")
+    if not newer:
+        return ""
+    if verify_passed_:
+        return f"Built by {sdk}; verified with the app's compiler {app}.\n\n"
+    return (f"Built by {sdk}; the app's compiler is {app}. "
+            "Moving to this SDK needs an app release with a rebuilt toolchain.\n\n")
 
 
 def _plain_log(text: str) -> str:
@@ -205,7 +223,11 @@ def render_body(inputs: Inputs, verified: bool, has_testing_pin: bool = False) -
                    f"{_paths_block(added, MAX_ADDED_SHOWN)}\n\n")
     if not report:
         report = "No missing, changed or added files."
-    if verified:
+    if app_compiler_unavailable(inputs.toolchain):
+        verification = ("**Verification incomplete. This PR is a draft.** The samples were compiled with the runner's Xcode only "
+                        "(see the first paragraph); the log tail below shows how that went.")
+        log_section = f"<details>\n<summary>Verification log (diagnostics, then tail)</summary>\n\n```\n{_log_tail(inputs.verify_log)}\n```\n\n</details>"
+    elif verified:
         verification = "**Verification passed:** the SDK installs from the new index and the samples compile against it."
         log_section = ""
     else:
@@ -219,7 +241,7 @@ def render_body(inputs: Inputs, verified: bool, has_testing_pin: bool = False) -
         f"**This is a release candidate (RC {n}), not a final Xcode release.** Merging pins the app to the RC's SDK "
         "index. A newer RC or the final will replace this PR automatically.\n\n"))
     return string.Template(TEMPLATE.read_text()).substitute(
-        toolchain_note=toolchain_note(inputs.toolchain), rc_banner=rc_banner, verification=verification, xcode_version=_plain(d["xcodeVersion"]), xcode_build=_plain(d["xcodeBuild"]),
+        toolchain_note=toolchain_note(inputs.toolchain, verified), rc_banner=rc_banner, verification=verification, xcode_version=_plain(d["xcodeVersion"]), xcode_build=_plain(d["xcodeBuild"]),
         sdk_version=_plain(d["sdkVersion"]), url=_plain(d["url"]), xip_size=f"{sdk['xip']['size']:,}",
         index_rows="\n".join([_index_row(sdk_name, sdk), _index_row(testing_name, testing)]),
         pin_note=pin_note, report=report, log_section=log_section).strip() + "\n"
@@ -353,9 +375,9 @@ def run(inputs: Inputs, *, dry_run: bool, runner: Callable[[Command, Mapping], N
     body = render_body(inputs, verified, has_testing_pin)
     scratch = scratch_root / f"sdk-index-{d['ref']}"
     body_file = scratch_root / f"sdk-index-{d['ref']}.body.md"
-    bump = needs_toolchain_bump(inputs.toolchain)
+    bump = needs_toolchain_bump(inputs.toolchain, verified)
     large = large_addition(inputs.report)
-    is_draft = not verified or bump or large or toolchain_unverified(inputs.toolchain)
+    is_draft = large or not app_verified(inputs.toolchain, verified)
     plan = plan_commands(inputs, repo_root, scratch, repo, draft=is_draft, body_file=body_file, base=base,
                          needs_bump=bump, large=large)
     commands = plan.all
