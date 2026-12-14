@@ -61,9 +61,12 @@ public final class ProjectImportModel {
 
     // MARK: Starting
 
-    /// Imports the zip the file importer picked, under its security scope.
+    /// Imports the zip the file importer picked, under its security scope. A copy the picker made is deleted once read.
     public func importZip(_ result: Result<URL, Error>) {
-        guard work == nil else { return }
+        guard work == nil else {
+            if case .success(let url) = result { PickedCopy.discard(url) }
+            return
+        }
         switch result {
         case .failure(let error):
             discardStaged()
@@ -72,7 +75,10 @@ public final class ProjectImportModel {
             let limits = limits
             start { work in
                 let scoped = url.startAccessingSecurityScopedResource()
-                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                defer {
+                    if scoped { url.stopAccessingSecurityScopedResource() }
+                    PickedCopy.discard(url)
+                }
                 let root = work.appendingPathComponent("zip")
                 try ProjectZipExtractor.extract(zip: url, to: root, limits: limits)
                 return (root, ImportContext(fallbackName: url.deletingPathExtension().lastPathComponent))
