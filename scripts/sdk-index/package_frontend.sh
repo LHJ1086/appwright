@@ -41,7 +41,7 @@ SWIFT_VERSION="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1
 ASSET="frontend-kit-$SWIFT_VERSION.tar.gz"
 BANNER="$("$FRONTEND" -version 2>&1 | head -1)"
 grep -Eq "$FRONTEND_BANNER_RE" <<<"$BANNER" || die "frontend reports '$BANNER', expected the 6.4.2 host build"
-XCODE_COMPILER="$(xcrun --sdk macosx swift-frontend -version 2>&1 | head -1 | sed -E 's/.*\((swiftlang-[0-9.]+).*/\1/')"
+XCODE_COMPILER="$(DEVELOPER_DIR="$XC" xcrun --sdk macosx swift-frontend -version 2>&1 | head -1 | sed -E 's/.*\((swiftlang-[0-9.]+).*/\1/')"
 [ "$XCODE_COMPILER" = "$SWIFT_VERSION" ] || die "Xcode's compiler is $XCODE_COMPILER, but the pin is $SWIFT_VERSION: plugins must come from the Xcode the app was built with"
 
 mkdir -p "$OUT"
@@ -111,7 +111,7 @@ for f in "$KIT"/lib/swift/host/compiler/*.dylib "$H"/*.dylib; do check_loads "$f
 for f in "$H"/plugins/*.dylib; do check_loads "$f" "$H"; done
 
 # 5. Manifest, then a deterministic archive: sorted names, fixed owner and mtime, no extended attributes, gzip -n.
-python3 -I - "$KIT" "$SWIFT_VERSION" "$BANNER" "$(basename "$XC")" "$(/usr/bin/xcodebuild -version 2>/dev/null | tr '\n' ' ' || true)" <<'PY'
+python3 -I - "$KIT" "$SWIFT_VERSION" "$BANNER" "$(basename "$XC")" "$(DEVELOPER_DIR="$XC" /usr/bin/xcodebuild -version 2>/dev/null | tr '\n' ' ' || true)" <<'PY'
 import hashlib, json, os, sys
 kit, swift_version, banner, xcode_app, xcode_version = sys.argv[1:6]
 files = {}
@@ -123,6 +123,7 @@ manifest = {"swiftVersion": swift_version, "frontendVersion": banner, "xcodeApp"
             "xcodeVersion": xcode_version.strip(), "files": dict(sorted(files.items()))}
 open(os.path.join(kit, "KIT.json"), "w").write(json.dumps(manifest, indent=1, sort_keys=True) + "\n")
 PY
+export TZ=UTC  # touch -t reads the time in the local zone
 find "$KIT" -exec touch -h -t "$FIXED_TIME" {} +
 (cd "$KIT" && find . -mindepth 1 | LC_ALL=C sort | sed 's|^\./||') > "$STAGE/list.txt"
 rm -f "$OUT/$ASSET"

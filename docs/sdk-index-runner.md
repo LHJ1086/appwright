@@ -103,6 +103,8 @@ Rebuild and upload a kit (when the toolchain changes; needs Evan's approval for 
 4. Check it standalone from an empty directory: unpack, then `FRONTEND=<kit>/bin/swift-frontend RESDIR=<kit>/resource-dir CLANG_RT=<kit>/resource-dir/libclang_rt.ios.a PLUGIN_PATH_SET=1 EXTRA_FE="-plugin-path <kit>/lib/swift/host/plugins" SDKDIR=<slice> scripts/dryrun.sh ios macros <out> cold` (and `app`).
 5. `gh release create frontend-<swiftVersion> <asset> -R blackpaw-studio/appwright-sdk-index`, then commit `frontend.json`.
 
+Kits are packaged with `TZ=UTC` and validated against the Xcode the plugins come from (`DEVELOPER_DIR`), so a repackage of the current kit may not match its pinned hash; a new kit gets a new tag.
+
 The host build's own `-version` reads `Swift version 6.4.2 (swift-6.4.2-RELEASE)`, not Xcode's `swiftlang-6.4.2.1.9`: the pin names the Xcode build whose swiftinterfaces the app is compared against, and `package_frontend.sh` checks both.
 
 ## Failure reporting
