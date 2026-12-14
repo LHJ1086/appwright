@@ -4,7 +4,7 @@
 name: SDK index
 
 on:
-  schedule:
+  schedule: # real runs only when the repo variable SDK_INDEX_LIVE is 'true'; otherwise dry runs
     - cron: '17 9 * * 1' # Mondays 09:17 UTC
   workflow_dispatch:
     inputs:
@@ -52,13 +52,22 @@ jobs:
           NOTIFY_REPO: ${{ github.repository }}
           IN_VERSION: ${{ inputs.version }}
           IN_INCLUDE_RC: ${{ inputs.include_rc }}
-          # a scheduled run has no inputs: it is a real run
-          IN_DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+          # dispatch follows its input; a scheduled run is real only once SDK_INDEX_LIVE is 'true'
+          IN_DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run || github.event_name != 'workflow_dispatch' && vars.SDK_INDEX_LIVE != 'true' }}
           PATH: /Users/evan/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
         run: |
           args=()
           [ -z "$IN_VERSION" ] || args+=(--version "$IN_VERSION")
           [ "$IN_INCLUDE_RC" != true ] || args+=(--include-rc)
           if [ "$IN_DRY_RUN" = true ]; then args+=(--dry-run); fi
-          # heavy is the machine-wide queue (2 slots); the scan and Swift builds qualify
-          heavy scripts/sdk-index/run_update.sh ${args[@]+"${args[@]}"}
+          # run_update.sh puts only its CPU-heavy build/verify step in the `heavy` queue
+          scripts/sdk-index/run_update.sh ${args[@]+"${args[@]}"}
+
+      # run_update.sh reports its own failures and signals; this covers the runner killing the whole script
+      - name: Report a killed run
+        if: failure() || cancelled()
+        env:
+          NOTIFY_GH_TOKEN: ${{ github.token }}
+          NOTIFY_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: scripts/sdk-index/notify.sh "the job failed, timed out or was cancelled; run $RUN_URL"

@@ -69,11 +69,29 @@ Then a dry run with no version (expect "no new release" and no issue):
 gh workflow run sdk-index.yml -R blackpaw-studio/appwright-sdk-index -f dry_run=true
 ```
 
-The schedule (`17 9 * * 1`) is live as soon as the workflow is on the default branch, and a scheduled run is a **real** run (not a dry run). To hold it back until you are happy, disable it first:
+Until the repo variable `SDK_INDEX_LIVE` is `'true'`, a scheduled run is a dry run (it prints the PR instead of opening one). Manual dispatches follow their `dry_run` input. No `gh workflow disable` is needed.
+
+## 5. Go live (last step, only after both dry runs above)
 
 ```sh
-gh workflow disable sdk-index.yml -R blackpaw-studio/appwright-sdk-index   # and `enable` when ready
+gh variable set SDK_INDEX_LIVE --body true --repo blackpaw-studio/appwright-sdk-index
 ```
+
+To go back to dry runs: `gh variable delete SDK_INDEX_LIVE --repo blackpaw-studio/appwright-sdk-index`.
+
+## Failure reporting
+
+`run_update.sh` reports a failure once (job log plus an issue in the companion repo), including TERM/INT (the job's 120-minute timeout, a cancel). A final `if: failure() || cancelled()` step files an issue if the runner kills the script itself. Only the CPU-heavy build/verify step is wrapped in `heavy`, so the Apple login, SMS wait and the PR don't hold a queue slot. `heavy`'s wall cap (`HEAVY_MAX_MIN`, 100) ends before the job timeout, and its idle cap is 20 minutes (`HEAVY_IDLE_MIN`); either kill is reported as a build failure.
+
+The Apple cookie exists only in the environment of the build step. It is never in argv, `run.log` (the scripts log cookie names only) or a temp file.
+
+## Accepted risks
+
+- Runner auto-update stays on: GitHub stops sending jobs to stale runners, and its releases are signed.
+- The job runs as `evan`, so code on `main` can read that user's files. Merges to `main` are Evan-controlled.
+- The runner archive's SHA-256 comes from the same release as the archive.
+- The registration token is briefly visible in `ps` during `config.sh`.
+- Anyone with write access to the companion repo can trigger runs.
 
 ## Disk hygiene
 

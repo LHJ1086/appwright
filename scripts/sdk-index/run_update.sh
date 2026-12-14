@@ -7,7 +7,7 @@
 #   --dry-run   open_pr prints the body and git/gh commands instead of running them (no GitHub token needed)
 #   --base      with --dry-run only: the ref the PR is cut from and compared with (default origin/main)
 # Environment: GH_TOKEN_REF (op:// reference of the PAT; default the job vault's item), NOTIFY_GH_TOKEN and
-# NOTIFY_REPO (see notify.sh), KEEP=1 keeps the work dir. Run it under `heavy` (it scans ~2 GB and builds Swift).
+# NOTIFY_REPO (see notify.sh), KEEP=1 keeps the work dir. It wraps its own build step in `heavy` (the ~2 GB scan and Swift builds); do not wrap the whole script.
 # Needs OP_SERVICE_ACCOUNT_TOKEN (the job's service account) for `op run`.
 #
 # Order: detect -> (only with work to do) mint the Apple cookie around build_verify.sh -> open_pr. The cookie
@@ -41,6 +41,16 @@ fail() {  # fail <what>: notify once, stop
   "$HERE/notify.sh" "$1" "$WORK/run.log" || true
   exit 1
 }
+# A killed run (the job's timeout or a cancel sends TERM/INT) still reports once: stop the build, then fail.
+CHILD=""
+on_signal() { [ -z "$CHILD" ] || kill -TERM "$CHILD" 2>/dev/null; fail "run interrupted or timed out ($1)"; }
+trap 'on_signal TERM' TERM
+trap 'on_signal INT' INT
+supervised() {  # run in the background and wait, so a signal is handled at once, not after the child exits
+  "$@" & CHILD=$!
+  local rc=0; wait "$CHILD" || rc=$?
+  CHILD=""; return "$rc"
+}
 with_gh_token() { GH_TOKEN="$GH_TOKEN_REF" op run -- "$@"; }
 
 echo "== detect"
@@ -54,7 +64,11 @@ fi
 SDK_VERSION="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["sdkVersion"])' "$WORK/detect.json")"
 
 echo "== build and verify (Apple cookie minted for this step only)"
-"$HERE/with-apple-cookie" "$HERE/build_verify.sh" "$WORK" "$BASE" \
+# Only the CPU-heavy part waits in the `heavy` queue: the cookie mint (op, a possible SMS wait) runs outside it,
+# and heavy's wall cap (100 min) ends before the job's 120-minute timeout, so a kill is reported by this script.
+HEAVY=(); command -v heavy > /dev/null 2>&1 && HEAVY=(heavy)
+HEAVY_MAX_MIN="${HEAVY_MAX_MIN:-100}" HEAVY_IDLE_MIN="${HEAVY_IDLE_MIN:-20}" \
+  supervised "$HERE/with-apple-cookie" ${HEAVY[@]+"${HEAVY[@]}"} "$HERE/build_verify.sh" "$WORK" "$BASE" \
   || fail "building the indexes failed (auth, unreachable .xip or a changed archive format)"
 
 echo "== open PR${DRY:+ (dry run)}"
