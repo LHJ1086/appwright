@@ -23,7 +23,7 @@ SRC="$ROOT/samples/$SAMPLE.swift"
 DEV=$(xcode-select -p)
 TC="$DEV/Toolchains/XcodeDefault.xctoolchain/usr"
 MIN_OS=17.0
-SDK_VER=27.2
+SDK_VER=${SDK_VER:-27.2}
 
 case "$TARGET_KIND" in
   ios) TRIPLE=arm64-apple-ios$MIN_OS; SDKNAME=iphoneos; PLAT=ios; RT=ios ;;
