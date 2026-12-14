@@ -1,6 +1,6 @@
 # SDK index automation
 
-Status: approved 2026-12-13 (self-hosted runner variant)
+Status: approved 2026-12-13; runner amended to Ghast 2026-12-14 (see "Runner: Ghast")
 
 ## Problem
 
@@ -26,21 +26,28 @@ adopting a new index in a release stays a human decision.
 
 ## Design
 
-**Where it runs: a private companion repo on a self-hosted runner.** A private repo,
+**Where it runs: a private companion repo on Ghast ephemeral runners.** A private repo,
 `blackpaw-studio/appwright-sdk-index`, holds only the workflow (weekly `schedule` +
-`workflow_dispatch`). It runs on a self-hosted GitHub Actions runner on Dionysus (launchd
-service), which checks out the public appwright repo and runs its scripts. Why:
-- One GitHub secret, and nothing else. The job uses its own **dedicated 1Password vault** and a
-  **service account scoped to that vault only**. The service account's token is a GitHub **org
-  secret restricted to selected repos = `appwright-sdk-index`** (not an env file on the runner).
-  The workflow passes it to `op run` as `OP_SERVICE_ACCOUNT_TOKEN`; scripts only use `op://`
-  references. The vault holds only this job's items: the team Apple ID password, the job's own
-  `FASTLANE_SESSION`, and a restricted Twilio key (read-only access to the SMS inbox).
-- Private repo: no fork PRs, no public logs. Self-hosted: no Actions minutes.
-- Dionysus already has Xcode, `op`, Ruby/fastlane and disk; heavy steps run under `heavy`.
-- Risk accepted: anyone with write access to the companion repo can run code on Dionysus with
-  that service account's access, which is the dedicated vault and nothing else. Today the
-  writers are Evan and his agents only.
+`workflow_dispatch`). It checks out the public appwright repo and runs its scripts. Why:
+- One GitHub secret, and nothing else: the org secret `OP_SERVICE_ACCOUNT_TOKEN` (restricted to
+  selected repos = `appwright-sdk-index`), for a service account scoped to the job's **dedicated
+  1Password vault** (Apple ID password, the job's own `FASTLANE_SESSION`, a restricted Twilio key).
+  Scripts only use `op://` references via `op run`.
+- Private repo: no fork PRs, no public logs. Ghast runs on Evan's own hosts: no Actions minutes.
+
+## Runner: Ghast (2026-12-14)
+
+Replaces the Dionysus self-hosted runner (launchd service, `heavy` queue, `setup-runner.sh`).
+- `runs-on: blackpaw-macos-tahoe-xcode-27-2`. Ghast runs each job in a fresh, ephemeral Tart macOS VM
+  (clone, JIT-register, one job, delete). Hosts: Evan's laptop (Primary) and Dionysus (Standby).
+- Nothing persists between jobs: no home-directory state, no cache, no `heavy`. The job installs the
+  pinned `op` itself (SHA-256 verified) and a preflight step fails fast if the image lacks python3,
+  ruby/bundler, git, gh or Xcode. Secrets arrive only as GitHub secrets/env; host access is blocked.
+- Failure-issue de-duplication is per job (`$RUNNER_TEMP` marker); there is no cross-run state, so a
+  failing week files one issue per run.
+- Risk accepted: the Apple session cookie lives in a VM on whichever host picks up the job, and anyone
+  with write access to the companion repo can run code in that VM with the dedicated vault's access.
+  Writers today are Evan and his agents only.
 
 **Apple auth: blackpaw-fastlane's session library, the job's own session.** The job keeps its own
 `FASTLANE_SESSION` in the dedicated vault (it does not share the `blackpaw studio` item with
@@ -88,8 +95,8 @@ to Leo Chat and stops; the job never retries in a loop.
    works, stop and bring it back.
 1. `HTTPRangeReader` + `--component` + Testing index for 27.2 (unblocks guest tests Step 1a).
 2. Detect/build/verify/PR script, run by hand once.
-3. Companion repo, self-hosted runner, PAT, weekly workflow. Each setup step (repo creation,
-   runner install, PAT) is shown to Evan before it runs.
+3. Companion repo, Ghast runner label, PAT, weekly workflow. Each setup step (repo creation,
+   secret, PAT) is shown to Evan before it runs.
 
 ## Success criteria
 
