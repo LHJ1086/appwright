@@ -13,9 +13,18 @@ rules that could be re-applied.
 ## Design
 
 Entry set = previous paths ∪ **additions**. An addition is a regular file or symlink under the
-new archive's SDK root (`pick_sdk_root`) that is not in the previous index and whose parent
-directory already holds at least one indexed file. Example: `usr/include/os/recursive_lock.h`
-is added because `usr/include/os/` already has indexed headers.
+new archive's SDK root (`pick_sdk_root`) that **did not exist in the previous SDK** and whose
+parent directory already holds at least one indexed file. Example: `usr/include/os/recursive_lock.h`
+is new in 27.3, and `usr/include/os/` already has indexed headers.
+
+"Did not exist in the previous SDK" is judged against a **paths listing**: every SDK-root path
+of that release, sorted and one per line, committed next to its index as
+`scripts/sdk-index/iphoneos-<v>-paths.txt`. The previous index alone can't be used. It was
+traced from compiles, so it covers only 3,255 of 27.2's ~8,900 files, and many unindexed 27.2
+files sit in indexed directories. Each run writes the new release's listing, and the PR
+commits it. Bootstrap: generate `iphoneos-27.2-paths.txt` once from a scan of the 27.2 archive,
+or from Xcode 27.2's installed `iPhoneOS.sdk`, checked equal to the archive. If the previous
+listing is missing, the run fails with a clear message instead of guessing.
 
 - Nested new directories are not added. A whole new framework is out (`Frameworks/New.framework/…`
   has no indexed parent), but new files inside an existing framework's `Headers/` or
@@ -41,10 +50,12 @@ e.g. a header in a brand-new directory.
 
 ## Testing
 
-Unit tests in `test_build_sdk_index.py`. Use a fake archive listing with a new file in a known
-directory (added), one in a new directory (not added), and an existing path (unchanged).
+Unit tests in `test_build_sdk_index.py`. Use a fake previous listing plus a new archive listing
+with: a new file in an indexed directory (added); an old, unindexed file in an indexed directory
+(not added); a new file in a new directory (not added); an existing path (unchanged); and a
+missing previous listing (fails).
 Also test the report section, the 50-entry truncation, and the cap.
 
-Acceptance: a dry run on Xcode 27.3 RC1 lists `usr/include/os/recursive_lock.h` under
+Acceptance: the 27.2 reproduce run still gives zero additions and byte-identical indexes. A dry run on Xcode 27.3 RC1 lists `usr/include/os/recursive_lock.h` under
 Added files, and the compile no longer reports "header 'os/recursive_lock.h' not found".
 The toolchain-bump failure is still expected until spec C.
