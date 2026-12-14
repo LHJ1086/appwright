@@ -41,12 +41,11 @@ module AppleCookie
   class MintFailed < Error; end
   class UsageError < Error; end
 
-  # Where the session lives in 1Password. Defaults to the current `blackpaw studio` Apple item; the
-  # job's dedicated vault is set through these variables.
+  # Where the session lives in 1Password: the job's dedicated vault. Other vaults/items by env.
   Config = Data.define(:vault, :item, :field) do
     def self.from_env(env)
-      new(vault: env.fetch('APPLE_OP_VAULT', 'blackpaw studio'),
-          item: env.fetch('APPLE_OP_ITEM', 'rknixum7ahvibl7tuqx6kykgam'),
+      new(vault: env.fetch('APPLE_OP_VAULT', 'appwright-sdk-index'),
+          item: env.fetch('APPLE_OP_ITEM', 'Apple'),
           field: env.fetch('APPLE_OP_FIELD', 'FASTLANE_SESSION'))
     end
 
@@ -102,7 +101,8 @@ module AppleCookie
 
   # Env changes (nil unsets) for the command the cookie is for.
   def self.child_env(cookie)
-    { COOKIE_ENV => cookie, SESSION_ENV => nil, INNER_ENV => nil, REFRESHED_ENV => nil, SELF_ENV => nil }
+    { COOKIE_ENV => cookie, SESSION_ENV => nil, INNER_ENV => nil, REFRESHED_ENV => nil, SELF_ENV => nil,
+      'FASTLANE_USER' => nil, 'SMS_NUMBER' => nil }
   end
 
   def self.run(env:, argv:, poster: method(:post_list_downloads), refresher: method(:refresh_session),

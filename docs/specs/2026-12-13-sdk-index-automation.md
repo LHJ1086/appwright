@@ -50,8 +50,10 @@ belongs to the paid team, so Xcode betas are in reach later. `scripts/sdk-index/
 turns the session into a download cookie (`ADCDownloadAuth` plus `myacinfo`) for
 `download.developer.apple.com` with one `listDownloads` POST and runs the build with it in
 `APPLE_DOWNLOAD_COOKIE`. The vault, item and field are set by `APPLE_OP_VAULT`, `APPLE_OP_ITEM` and
-`APPLE_OP_FIELD`; until the dedicated vault exists they default to the current `blackpaw studio`
-Apple item. Proven: see the Phase 0 result.
+`APPLE_OP_FIELD`, and default to the dedicated vault (`appwright-sdk-index`, item `Apple`). The vault's
+other items are `Twilio` (restricted key; `refresh_session` reads it through blackpaw-fastlane's own
+`BP_OP_VAULT`/`APPLE_ITEM`/`TWILIO_ITEM`/`FASTLANE_USER`/`SMS_NUMBER` settings, so no library change) and
+`GitHub Personal Access Token` (field `credential`; the PR script). Proven: see the Phase 0 result.
 
 **Detect:** read `https://xcodereleases.com/data.json`; take the newest final release (RCs
 optional via flag) whose version is newer than the pinned one and has no open PR.
@@ -131,7 +133,7 @@ cookie is the trusted-device token (30 days) but spaceship's login does not pres
 `refresh_session` costs one SMS. Treat the session as valid until listDownloads returns non-200.
 
 **Persistence for the job.** The job reads `FASTLANE_SESSION` from its own item in the dedicated
-vault (the existing `blackpaw studio` item until that vault exists), and when listDownloads is not 200 run `refresh_session` once (it writes the new session
+vault (`appwright-sdk-index`/`Apple`), and when listDownloads is not 200 run `refresh_session` once (it writes the new session
 back via `op item edit`, as blackpaw-fastlane's `op_secret_store` does) and retry once; a second failure is
 the "post once to Leo Chat and stop" case. Phase 1 `HTTPRangeReader` should send the three cookies above as one
 `Cookie` header and re-run listDownloads if a range request returns 302/401 mid-run. The .xip URL stays
@@ -144,3 +146,7 @@ the "post once to Leo Chat and stop" case. Phase 1 `HTTPRangeReader` should send
   cookie jar scopes them to the download host, and requires the first and last.
 - Apple's download CDN answers 401 to a request with no `User-Agent`, even with a valid cookie
   (found streaming the real 27.2 .xip). `HTTPRangeReader` sends a fixed `Appwright-sdk-index`.
+- A local run on Dionysus can't use the default `op` token (it can't see the vault). Pass the job's token to the inner
+  wrapper without overriding the outer `op`:
+  `NEW_TOK="op://Blackpaw Studio/cpoy6n54lkvyoy35jc5mb3gh2y/credential" op run -- sh -c 'OP_SERVICE_ACCOUNT_TOKEN="$NEW_TOK" <cmd>'`.
+  Verified 2026-12-13: a live cookie mint from the copied session, then a ranged read of the 27.2 .xip (206, `xar!`).

@@ -25,9 +25,9 @@ SESSION_COOKIES = [cookie('myacinfo', 'apple.com'), cookie('DES1234', 'idmsa.app
 Response = Struct.new(:code, :set_cookies)
 
 class ConfigTest < Minitest::Test
-  def test_defaults_to_the_current_blackpaw_studio_apple_item
+  def test_defaults_to_the_dedicated_vaults_apple_item
     c = AppleCookie::Config.from_env({})
-    assert_equal 'op://blackpaw studio/rknixum7ahvibl7tuqx6kykgam/FASTLANE_SESSION', c.ref
+    assert_equal 'op://appwright-sdk-index/Apple/FASTLANE_SESSION', c.ref
   end
 
   def test_vault_item_and_field_come_from_the_environment
@@ -138,6 +138,8 @@ class RunTest < Minitest::Test
     assert_includes env['APPLE_DOWNLOAD_COOKIE'], "ADCDownloadAuth=#{SECRET}-a"
     refute argv.any? { |a| a.include?(SECRET) }, 'the cookie must never be in argv'
     assert_nil env['FASTLANE_SESSION'], 'the child does not need the session'
+    assert_nil env['FASTLANE_USER']
+    assert_nil env['SMS_NUMBER']
     assert_equal 0, @refreshes
   end
 

@@ -10,23 +10,29 @@
 # blackpaw-fastlane checkout.
 #
 # Config (environment):
-#   APPLE_OP_VAULT  default "blackpaw studio"            the dedicated job vault goes here later
-#   APPLE_OP_ITEM   default rknixum7ahvibl7tuqx6kykgam   the Apple item holding the session
+#   APPLE_OP_VAULT  default appwright-sdk-index   the job's dedicated vault
+#   APPLE_OP_ITEM   default Apple                 holds username, password, FASTLANE_SESSION
 #   APPLE_OP_FIELD  default FASTLANE_SESSION
+#   TWILIO_OP_ITEM  default Twilio                restricted key that reads the 2FA SMS (refresh_session)
 #   BLACKPAW_FASTLANE_PATH  default ~/.leo/agents/blackpaw-fastlane
-# refresh_session reads the same vault and item (BP_OP_VAULT, APPLE_ITEM); TWILIO_ITEM, FASTLANE_USER and
-# SMS_NUMBER are honoured as blackpaw-fastlane documents.
+# refresh_session is configured from the same vault with blackpaw-fastlane's own settings
+# (BP_OP_VAULT, APPLE_ITEM, TWILIO_ITEM, FASTLANE_USER, SMS_NUMBER); no library change is needed.
+# OP_SERVICE_ACCOUNT_TOKEN must be the job's service account (it needs write access to the Apple item).
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 [ $# -gt 0 ] || { echo "usage: with-apple-cookie <command> [args…]" >&2; exit 2; }
 
 if [ -z "${WITH_APPLE_COOKIE_INNER:-}" ]; then
-  VAULT="${APPLE_OP_VAULT:-blackpaw studio}"
-  ITEM="${APPLE_OP_ITEM:-rknixum7ahvibl7tuqx6kykgam}"
+  VAULT="${APPLE_OP_VAULT:-appwright-sdk-index}"
+  ITEM="${APPLE_OP_ITEM:-Apple}"
   FIELD="${APPLE_OP_FIELD:-FASTLANE_SESSION}"
+  TWILIO="${TWILIO_OP_ITEM:-Twilio}"
   export WITH_APPLE_COOKIE_INNER=1 WITH_APPLE_COOKIE_SELF="$HERE/with-apple-cookie"
-  export BP_OP_VAULT="$VAULT" APPLE_ITEM="$ITEM"
-  FASTLANE_SESSION="op://$VAULT/$ITEM/$FIELD" exec op run -- "$HERE/with-apple-cookie" "$@"
+  export BP_OP_VAULT="$VAULT" APPLE_ITEM="$ITEM" TWILIO_ITEM="$TWILIO"
+  # op run resolves these references into the child's environment; refresh_session inherits FASTLANE_USER
+  # and SMS_NUMBER (the number Apple texts, which the Twilio key reads).
+  FASTLANE_SESSION="op://$VAULT/$ITEM/$FIELD" FASTLANE_USER="op://$VAULT/$ITEM/username" \
+    SMS_NUMBER="op://$VAULT/$TWILIO/From Number" exec op run -- "$HERE/with-apple-cookie" "$@"
 fi
 
 export PATH="$HOME/.rbenv/shims:$PATH" FASTLANE_SKIP_UPDATE_CHECK=1
