@@ -70,4 +70,7 @@ jobs:
           NOTIFY_GH_TOKEN: ${{ github.token }}
           NOTIFY_REPO: ${{ github.repository }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: scripts/sdk-index/notify.sh "the job failed, timed out or was cancelled; run $RUN_URL"
+        run: |
+          # run_update.sh leaves this marker once it has notified
+          [ ! -e "$RUNNER_TEMP/sdk-index-notified" ] || exit 0
+          scripts/sdk-index/notify.sh "the job failed, timed out or was cancelled; run $RUN_URL"

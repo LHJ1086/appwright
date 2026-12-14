@@ -36,18 +36,23 @@ trap '[ "${KEEP:-0}" = 1 ] || rm -rf "$WORK"' EXIT
 exec > >(tee -a "$WORK/run.log") 2>&1
 git -C "$REPO" worktree prune 2>/dev/null || true  # forget verify worktrees an earlier killed run left behind
 
-fail() {  # fail <what>: notify once, stop
+# The workflow's last step reports a run that was killed outright; this marker tells it we already notified.
+NOTIFIED_MARKER="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/sdk-index-notified"
+rm -f "$NOTIFIED_MARKER"
+CHILD=""  # the background build; it leads its own process group
+fail() {  # fail <what>: stop the build's whole process group, notify once, stop
   echo "FAILED: $1" >&2
+  [ -z "$CHILD" ] || kill -TERM -- "-$CHILD" 2>/dev/null || true
   "$HERE/notify.sh" "$1" "$WORK/run.log" || true
+  : > "$NOTIFIED_MARKER" 2>/dev/null || true
   exit 1
 }
 # A killed run (the job's timeout or a cancel sends TERM/INT) still reports once: stop the build, then fail.
-CHILD=""
-on_signal() { [ -z "$CHILD" ] || kill -TERM "$CHILD" 2>/dev/null; fail "run interrupted or timed out ($1)"; }
+on_signal() { fail "run interrupted or timed out ($1)"; }
 trap 'on_signal TERM' TERM
 trap 'on_signal INT' INT
 supervised() {  # run in the background and wait, so a signal is handled at once, not after the child exits
-  "$@" & CHILD=$!
+  set -m; "$@" & CHILD=$!; set +m  # job control gives the child its own process group
   local rc=0; wait "$CHILD" || rc=$?
   CHILD=""; return "$rc"
 }
