@@ -30,6 +30,24 @@ import Testing
         }
     }
 
+    /// Regression: chunk 122 of the Xcode 27.2 .xip failed as corrupt whenever a network piece
+    /// ended exactly where a 64 KB output buffer filled. Here the buffer is sized to the first
+    /// piece's output, so that piece's input runs out the moment the buffer is full.
+    @Test func decodesWhenAFeedEndsAsTheOutputBufferFills() throws {
+        let (input, expected) = try firstXZChunk()
+        let head = input.prefix(input.count / 2), tail = input.dropFirst(head.count)
+        let probe = try XZDecoder(outputCapacity: expected.count + 1)
+        var headOutput = 0
+        try head.withUnsafeBytes { try probe.feed($0) { headOutput += $0.count } }
+        try #require(headOutput > 0 && headOutput < expected.count)
+
+        let decoder = try XZDecoder(outputCapacity: headOutput)
+        var out = Data()
+        for part in [head, tail] { try part.withUnsafeBytes { try decoder.feed($0) { out.append(contentsOf: $0) } } }
+        try decoder.finish { out.append(contentsOf: $0) }
+        #expect(out == expected)
+    }
+
     @Test func rejectsCorruptStream() throws {
         var (input, _) = try firstXZChunk()
         input[input.count / 2] ^= 0xFF
