@@ -17,7 +17,9 @@ enum AppCatalog {
            let data = try? Data(contentsOf: bundleResources.appendingPathComponent("SDKIndex/\(fakePinResource).json")) {
             let fake = SDKCatalog.Pin(sdkName: "iphoneos", sdkVersion: fakePinVersion,
                                       indexSHA256: MachOHash.sha256Hex(of: data), resourceName: fakePinResource)
-            return SDKCatalog.Catalog(pins: SDKCatalog.Catalog.bundled.pins + [fake])
+            let catalog = SDKCatalog.Catalog(pins: SDKCatalog.Catalog.bundled.pins + [fake])
+            NSLog("fake-sdk-pin: catalog lists \(catalog.pins(sdkName: "iphoneos").count) iphoneos SDKs: \(catalog.pins(sdkName: "iphoneos").map(\.sdkVersion))")
+            return catalog
         }
         #endif
         return .bundled
