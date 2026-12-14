@@ -14,6 +14,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import build_sdk_index as B  # noqa: E402
 import components as C  # noqa: E402
+import index_check  # noqa: E402
 import xip_format as X  # noqa: E402
 import xip_synth as S  # noqa: E402
 
@@ -115,6 +116,17 @@ class TestingComponentTests(unittest.TestCase):
         self.assertEqual(full["totals"], base["totals"])
         strip = lambda ix: [{k: v for k, v in c.items() if k != "off"} for c in ix["chunks"]]  # noqa: E731
         self.assertEqual(strip(full), strip(base))
+
+    def test_the_index_alone_is_enough_to_read_every_file_back(self):
+        self.assertEqual(index_check.bad_files(self.index, self.reader), [])
+
+    def test_a_wrong_hash_or_archive_name_is_caught_by_the_readback(self):
+        rows = [dict(e) for e in self.index["entries"]]
+        files = [e for e in rows if e["kind"] == "file"]
+        files[0]["sha256"] = "0" * 64
+        files[1]["src"] = f"{S.DEV}/usr/lib/libother.dylib"
+        bad = index_check.bad_files({**self.index, "entries": rows}, self.reader)
+        self.assertEqual(bad, sorted([files[0]["path"], files[1]["path"]]))
 
     def test_cli_builds_the_testing_component_without_a_slice_or_previous_index(self):
         with tempfile.TemporaryDirectory() as tmp:

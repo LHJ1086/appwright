@@ -30,19 +30,28 @@ adopting a new index in a release stays a human decision.
 `blackpaw-studio/appwright-sdk-index`, holds only the workflow (weekly `schedule` +
 `workflow_dispatch`). It runs on a self-hosted GitHub Actions runner on Dionysus (launchd
 service), which checks out the public appwright repo and runs its scripts. Why:
-- No secrets in GitHub. The 1Password service account token stays in the runner's host
-  environment; the workflow uses `op run` with references only.
+- One GitHub secret, and nothing else. The job uses its own **dedicated 1Password vault** and a
+  **service account scoped to that vault only**. The service account's token is a GitHub **org
+  secret restricted to selected repos = `appwright-sdk-index`** (not an env file on the runner).
+  The workflow passes it to `op run` as `OP_SERVICE_ACCOUNT_TOKEN`; scripts only use `op://`
+  references. The vault holds only this job's items: the team Apple ID password, the job's own
+  `FASTLANE_SESSION`, and a restricted Twilio key (read-only access to the SMS inbox).
 - Private repo: no fork PRs, no public logs. Self-hosted: no Actions minutes.
 - Dionysus already has Xcode, `op`, Ruby/fastlane and disk; heavy steps run under `heavy`.
 - Risk accepted: anyone with write access to the companion repo can run code on Dionysus with
-  vault access. Today that is Evan and his agents only.
+  that service account's access, which is the dedicated vault and nothing else. Today the
+  writers are Evan and his agents only.
 
-**Apple auth: reuse blackpaw-fastlane's session.** `FASTLANE_SESSION` (1Password item in
-`blackpaw studio`) is kept fresh by `refresh_session` (SMS 2FA through Twilio, no prompts). The
-session belongs to the paid team, so Xcode betas are in reach later. The job shares it with
-new-ios-app CI; a refresh writes the new session back for both. The job turns it into a
-download cookie (`ADCDownloadAuth`) for `download.developer.apple.com`.
-Unproven: see Phase 0.
+**Apple auth: blackpaw-fastlane's session library, the job's own session.** The job keeps its own
+`FASTLANE_SESSION` in the dedicated vault (it does not share the `blackpaw studio` item with
+new-ios-app CI). blackpaw-fastlane's `refresh_session` (SMS 2FA through the vault's restricted
+Twilio key, no prompts) renews it and writes the new session back to the job's item. The session
+belongs to the paid team, so Xcode betas are in reach later. `scripts/sdk-index/with-apple-cookie`
+turns the session into a download cookie (`ADCDownloadAuth` plus `myacinfo`) for
+`download.developer.apple.com` with one `listDownloads` POST and runs the build with it in
+`APPLE_DOWNLOAD_COOKIE`. The vault, item and field are set by `APPLE_OP_VAULT`, `APPLE_OP_ITEM` and
+`APPLE_OP_FIELD`; until the dedicated vault exists they default to the current `blackpaw studio`
+Apple item. Proven: see the Phase 0 result.
 
 **Detect:** read `https://xcodereleases.com/data.json`; take the newest final release (RCs
 optional via flag) whose version is newer than the pinned one and has no open PR.
@@ -70,7 +79,7 @@ to Leo Chat and stops; the job never retries in a loop.
 
 ## Phases
 
-0. **Auth spike (gate).** On Dionysus, under `op run`: can the fastlane session (after
+0. **Auth spike (gate) — GO, see the Phase 0 result.** On Dionysus, under `op run`: can the fastlane session (after
    `refresh_session`) fetch `Range: bytes=0-0` of the Xcode 27.2 .xip? Try xcodes'
    `--use-fastlane-auth` path, then the `developerservices2` download-path call. If neither
    works, try xcodes' own Developer-portal sign-in with the same Twilio SMS reader. If none
@@ -121,9 +130,17 @@ and was not measured here (the first spike's 5-day-old session was not retried w
 cookie is the trusted-device token (30 days) but spaceship's login does not present it back, so each
 `refresh_session` costs one SMS. Treat the session as valid until listDownloads returns non-200.
 
-**Persistence for the job.** Nothing new to store: keep reading `FASTLANE_SESSION` from the existing
-1Password item, and when listDownloads is not 200 run `refresh_session` once (it writes the new session
+**Persistence for the job.** The job reads `FASTLANE_SESSION` from its own item in the dedicated
+vault (the existing `blackpaw studio` item until that vault exists), and when listDownloads is not 200 run `refresh_session` once (it writes the new session
 back via `op item edit`, as blackpaw-fastlane's `op_secret_store` does) and retry once; a second failure is
 the "post once to Leo Chat and stop" case. Phase 1 `HTTPRangeReader` should send the three cookies above as one
 `Cookie` header and re-run listDownloads if a range request returns 302/401 mid-run. The .xip URL stays
 `links.download.url` from xcodereleases.com.
+
+## Implementation notes (2026-12-13)
+
+- `with-apple-cookie` is `op run` plus `apple_cookie.rb`, run in the blackpaw-fastlane bundle
+  (HTTP::Cookie parses the session). It sends `myacinfo`, `DSESSIONID` and `ADCDownloadAuth` when the
+  cookie jar scopes them to the download host, and requires the first and last.
+- Apple's download CDN answers 401 to a request with no `User-Agent`, even with a valid cookie
+  (found streaming the real 27.2 .xip). `HTTPRangeReader` sends a fixed `Appwright-sdk-index`.

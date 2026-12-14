@@ -73,8 +73,8 @@ Review bar: fix P0/P1 and anything a real run can hit. Steps 1, 8 and 10 also ge
 - The test is skipped unless `SDK_INDEX_XIP` is set (a path, or a URL plus the cookie env). It does one scan and two builds:
   - **SDK:** `--from-index iphoneos-27.2.json`, using the committed `xip.url`, must equal the committed file byte for byte. Its sha256 must equal the pin in `SDKCatalog.swift`.
   - **Testing:** file count and installed bytes match the spike's numbers (`docs/history/SPIKE-guest-tests.md`), and every file hash matches the archive.
-- Run it twice: against the local `downloads/Xcode_27.2.xip`, then over HTTP through `range_server.py` serving that file. The second run exercises Step 1 end to end with no Apple traffic.
-- Verify, in the background: `heavy env SDK_INDEX_XIP=$MAIN/downloads/Xcode_27.2.xip python3 -I -m unittest scripts/sdk-index/test_regression_272.py`.
+- No local xip exists, so it streams the real one: `SDK_INDEX_XIP=committed` reads the URL inside the committed index through `HTTPRangeReader`, under `with-apple-cookie` (one scan, ~2.05 GB). A local path also works.
+- Verify, in the background: `heavy scripts/sdk-index/with-apple-cookie env SDK_INDEX_XIP=committed SDK_INDEX_OUT=scripts/sdk-index python3 -I -m unittest discover -s scripts/sdk-index -p test_regression_272.py`.
 - Commit `iphoneos-27.2-testing.json` and record its sha256 for guest-tests Step 1a.
 
 **App side:** a second component belongs to guest-tests Step 1a (see the note above the plan). This plan adds no app code beyond Step 5's test cleanup and Step 7's cookie flag.
@@ -159,24 +159,24 @@ Review bar: fix P0/P1 and anything a real run can hit. Steps 1, 8 and 10 also ge
   - a `timeout-minutes` bound.
 - Steps: `actions/checkout` of the public repo (pinned SHA), then `heavy scripts/sdk-index/run_update.sh …` under `op run`.
 - Inputs reach the script through `env:`, never interpolated into `run:`.
-- No use of `GITHUB_TOKEN` and no log artifacts.
+- The only secret it reads is the org secret `OP_SERVICE_ACCOUNT_TOKEN`, passed as an env var to the one step that runs `op run`. No use of `GITHUB_TOKEN` and no log artifacts.
 - Verify: `actionlint` on the file, then one `workflow_dispatch` with `dry_run: true` once the runner is up.
 
 **11. Runner setup doc** (new `docs/sdk-index-runner.md`)
 - Covers:
   - the runner user, the `sdk-index` label, and a work dir on the data volume;
   - `svc.sh install` as a LaunchAgent, or a LaunchDaemon with `UserName` if the user has no GUI session;
-  - `OP_SERVICE_ACCOUNT_TOKEN` read from a 0600 env file by the service, never stored in the repo;
+  - no 1Password token on the runner: the workflow passes the org secret `OP_SERVICE_ACCOUNT_TOKEN` (restricted to `appwright-sdk-index`) to `op run` for the dedicated vault (decision 8);
   - access to `heavy`, Xcode and `gh`;
   - disk hygiene: clean the work dir after each job and run a `df` check before the 2 GB scan;
   - how to remove it all.
-- Each setup action (private repo creation, runner registration, PAT, 1Password item) is written as an exact command or UI step for Evan to approve before it runs.
-- Evan creates the fine-grained PAT in the GitHub UI, because the API can't create one.
+- Each setup action (private repo creation, runner registration, PAT, dedicated vault and service account, vault items, org secret) is written as an exact command or UI step for Evan to approve before it runs.
+- Evan creates the fine-grained PAT, the dedicated vault and its service account in the UI, because the API can't create them. The org secret is set from the service-account token and restricted to `appwright-sdk-index`.
 - Then enable the schedule and confirm a scheduled run ends in "no new release" without a notification.
 
 ## Risks
 - **Full download per build:** every build scans the whole .xip, about 2.05 GB over HTTP, because cpio headers sit inside the compressed stream. One scan feeds both components, and it only happens when detect finds a new version.
-- **Phase 0 may fail:** Phase 1 still ships, since guest tests only need the 27.2 Testing index. Phases 2–3 stop at Step 6.
+- **Session lifetime:** `myacinfo` is a session cookie with an undocumented server-side lifetime. A non-200 from `listDownloads` triggers one `refresh_session` (one SMS) and one retry; a second failure notifies once and stops.
 - **Byte identity needs the same URL:** the regression test passes the exact committed `xip.url` string, read from the committed index.
 - **New SDK files:** a new SDK may need files outside the previous entry set. The build can't see that; verify's compile catches it, and the PR opens as a draft.
 - **xcodereleases.com:** its schema or availability can change. Detect fails loudly, once, with the fixture date in the error.
@@ -197,4 +197,5 @@ Review bar: fix P0/P1 and anything a real run can hit. Steps 1, 8 and 10 also ge
 4. Runner user: `evan` (has `heavy`, `op`, Xcode). Accepted risk: private repo, writers are Evan and his agents.
 5. Detect skips versions with any PR (`--state all`); `--version` overrides.
 6. A 27.2 `--dry-run` reporting "reproduces" meets the success criterion.
-7. Phase 0 was NO-GO for the fastlane (App Store Connect) session; download auth needs a developer-portal sign-in. Steps 4 and 6–11 wait on the auth outcome; Steps 1–3 and 5 can start now.
+7. Phase 0 is **GO** (2026-12-13). The first spike used the `developerservices2` "mint", which 403s for Xcode; xcodes' `listDownloads.action` POST with the existing session works for releases and RCs, with no extra SMS login (spec, "Phase 0 result"). `with-apple-cookie` implements it. Steps 4 and 6–11 are unblocked.
+8. The job uses a **dedicated 1Password vault** holding only its own items (team Apple ID password, its own `FASTLANE_SESSION`, a restricted Twilio key), with its own service account scoped to that vault. The service account's token is a GitHub **org secret restricted to `appwright-sdk-index`**, not a runner env file. `with-apple-cookie` reads the vault, item and field from `APPLE_OP_VAULT`, `APPLE_OP_ITEM` and `APPLE_OP_FIELD` (default: the current `blackpaw studio` Apple item until the vault exists).
