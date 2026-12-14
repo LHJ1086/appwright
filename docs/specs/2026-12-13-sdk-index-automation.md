@@ -1,6 +1,6 @@
 # SDK index automation
 
-Status: draft, awaiting approval (2026-12-13)
+Status: approved 2026-12-13 (self-hosted runner variant)
 
 ## Problem
 
@@ -26,15 +26,22 @@ adopting a new index in a release stays a human decision.
 
 ## Design
 
-**Where it runs: Dionysus, not GitHub Actions.** The job needs an Apple ID session that can
-refresh itself, which means a 1Password service account with write access to the
-`blackpaw studio` vault plus Twilio keys. Putting those in a public repo's Actions secrets
-exposes signing material to workflow edits. Dionysus already has `op`, Xcode, Ruby/fastlane and
-388 GB free. A weekly Leo scheduled task runs the job under `heavy`.
+**Where it runs: a private companion repo on a self-hosted runner.** A private repo,
+`blackpaw-studio/appwright-sdk-index`, holds only the workflow (weekly `schedule` +
+`workflow_dispatch`). It runs on a self-hosted GitHub Actions runner on Dionysus (launchd
+service), which checks out the public appwright repo and runs its scripts. Why:
+- No secrets in GitHub. The 1Password service account token stays in the runner's host
+  environment; the workflow uses `op run` with references only.
+- Private repo: no fork PRs, no public logs. Self-hosted: no Actions minutes.
+- Dionysus already has Xcode, `op`, Ruby/fastlane and disk; heavy steps run under `heavy`.
+- Risk accepted: anyone with write access to the companion repo can run code on Dionysus with
+  vault access. Today that is Evan and his agents only.
 
 **Apple auth: reuse blackpaw-fastlane's session.** `FASTLANE_SESSION` (1Password item in
 `blackpaw studio`) is kept fresh by `refresh_session` (SMS 2FA through Twilio, no prompts). The
-job turns it into a download cookie (`ADCDownloadAuth`) for `download.developer.apple.com`.
+session belongs to the paid team, so Xcode betas are in reach later. The job shares it with
+new-ios-app CI; a refresh writes the new session back for both. The job turns it into a
+download cookie (`ADCDownloadAuth`) for `download.developer.apple.com`.
 Unproven: see Phase 0.
 
 **Detect:** read `https://xcodereleases.com/data.json`; take the newest final release (RCs
@@ -53,7 +60,8 @@ device does, then run the existing host e2e compile (`scripts/sdk-e2e.sh`) and t
 sample against it. A failure still opens the PR, as a draft with the log, so a toolchain mismatch
 is visible.
 
-**PR:** branch `sdk-index/<ver>`, adds the JSON files and updates the pinned hashes in
+**PR:** opened on the public repo with a fine-grained PAT (contents + pull requests on
+`blackpaw-studio/appwright` only), held in 1Password. Branch `sdk-index/<ver>`, adds the JSON files and updates the pinned hashes in
 `SDKCatalog.swift`, body lists version, .xip URL/size, missing paths and verification result.
 Then a Leo Chat post to Evan.
 
@@ -69,7 +77,8 @@ to Leo Chat and stops; the job never retries in a loop.
    works, stop and bring it back.
 1. `HTTPRangeReader` + `--component` + Testing index for 27.2 (unblocks guest tests Step 1a).
 2. Detect/build/verify/PR script, run by hand once.
-3. Weekly Leo scheduled task.
+3. Companion repo, self-hosted runner, PAT, weekly workflow. Each setup step (repo creation,
+   runner install, PAT) is shown to Evan before it runs.
 
 ## Success criteria
 
