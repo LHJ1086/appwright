@@ -13,18 +13,21 @@ final class XZDecoder {
         case trailingData
     }
 
-    private static let outputCapacity = 64 * 1024
+    static let defaultOutputCapacity = 64 * 1024
+    private let outputCapacity: Int
     private var stream: compression_stream
     private let output: UnsafeMutablePointer<UInt8>
     private var ended = false
 
-    init(algorithm: compression_algorithm = COMPRESSION_LZMA) throws {
+    /// `outputCapacity` is the most each emitted piece holds.
+    init(algorithm: compression_algorithm = COMPRESSION_LZMA, outputCapacity: Int = defaultOutputCapacity) throws {
+        self.outputCapacity = outputCapacity
         stream = compression_stream(dst_ptr: UnsafeMutablePointer(bitPattern: 1)!, dst_size: 0,
                                     src_ptr: UnsafePointer(bitPattern: 1)!, src_size: 0, state: nil)
         guard compression_stream_init(&stream, COMPRESSION_STREAM_DECODE, algorithm) == COMPRESSION_STATUS_OK else {
             throw Failure.corrupt
         }
-        output = .allocate(capacity: Self.outputCapacity)
+        output = .allocate(capacity: outputCapacity)
     }
 
     deinit {
@@ -32,7 +35,7 @@ final class XZDecoder {
         output.deallocate()
     }
 
-    /// Decodes as much of `bytes` as possible, emitting output in pieces of at most 64 KB.
+    /// Decodes as much of `bytes` as possible, emitting output in pieces of at most `outputCapacity` bytes.
     func feed(_ bytes: UnsafeRawBufferPointer, emit: (UnsafeRawBufferPointer) throws -> Void) throws {
         guard let base = bytes.baseAddress, !bytes.isEmpty else { return }
         guard !ended else { throw Failure.trailingData }
@@ -54,10 +57,10 @@ final class XZDecoder {
         let flags = finalize ? Int32(COMPRESSION_STREAM_FINALIZE.rawValue) : 0
         while true {
             stream.dst_ptr = output
-            stream.dst_size = Self.outputCapacity
+            stream.dst_size = outputCapacity
             let inputBefore = stream.src_size
             let status = compression_stream_process(&stream, flags)
-            let produced = Self.outputCapacity - stream.dst_size
+            let produced = outputCapacity - stream.dst_size
             let progressed = produced > 0 || stream.src_size < inputBefore
             if produced > 0 { try emit(UnsafeRawBufferPointer(start: output, count: produced)) }
             switch status {
@@ -65,10 +68,12 @@ final class XZDecoder {
                 ended = true
                 return
             case COMPRESSION_STATUS_OK:
-                if stream.dst_size == 0 { continue }  // output buffer filled: more is pending
+                if stream.dst_size == 0 { continue }  // output buffer filled: more may be pending
+                // Input used up: wait for the next feed. This also covers a call that found nothing
+                // to do because the previous one used the last input exactly as the buffer filled.
+                if !finalize && stream.src_size == 0 { return }
                 guard progressed else { throw finalize ? Failure.truncated : Failure.corrupt }
-                if finalize || stream.src_size > 0 { continue }
-                return  // input used up: wait for the next feed
+                continue
             default:
                 throw finalize ? Failure.truncated : Failure.corrupt
             }
