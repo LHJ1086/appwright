@@ -1,11 +1,11 @@
 [
   {
     "version": "1.0",
-    "buildVersion": "50",
-    "date": "2026-12-13T20:56:05Z",
-    "localizedDescription": "Fixes .p12 import on iPad (the password prompt didn't appear after picking the file). Fixes install with signers that rejected ResourceDir/libclang_rt.ios.a.",
-    "downloadURL": "ipa/Appwright-1.0-50.ipa",
-    "size": 62699857,
+    "buildVersion": "51",
+    "date": "2026-12-14T01:58:55Z",
+    "localizedDescription": "Fixes iOS SDK downloads that sometimes failed as corrupt (retrying usually worked). Clearer .p12 import errors: a wrong password, signing support not loading, and a certificate without a team ID now each say so.",
+    "downloadURL": "ipa/Appwright-1.0-51.ipa",
+    "size": 62695293,
     "minOSVersion": "17.0"
   }
 ]
