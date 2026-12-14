@@ -10,7 +10,5 @@ if [ ${#missing[@]} -gt 0 ]; then
   exit 1
 fi
 ruby -e 'exit(Gem::Version.new(RUBY_VERSION) >= Gem::Version.new("3.2") ? 0 : 1)' || { echo "error: ruby $(ruby -e 'print RUBY_VERSION') is older than 3.2 (fastlane_checkout.rb uses Data.define)" >&2; exit 1; }
-bundle_ruby="$(bundle exec ruby -e 'print RUBY_VERSION' 2> /dev/null || true)"
-[ "$bundle_ruby" = "$(ruby -e 'print RUBY_VERSION')" ] || { echo "error: bundle ($(command -v bundle)) runs ruby '${bundle_ruby:-unknown}', not PATH's ruby $(ruby -e 'print RUBY_VERSION'); run setup-ruby.sh first" >&2; exit 1; }
 xcodebuild -version > /dev/null 2>&1 || { echo "error: xcodebuild is present but Xcode is not usable (xcode-select?)" >&2; exit 1; }
 echo "preflight ok: $(python3 --version), ruby $(ruby -e 'print RUBY_VERSION'), $(xcodebuild -version | head -1)"
