@@ -1,6 +1,6 @@
 # SDK index runner (Ghast)
 
-Weekly job that detects a new Xcode release, builds the SDK and Testing indexes, and opens a PR on this repo. It runs from a private companion repo, `blackpaw-studio/appwright-sdk-index`, on a [Ghast](https://github.com/blackpaw-studio) ephemeral runner. Spec: `docs/specs/2026-12-13-sdk-index-automation.md`.
+Weekly job that detects a new Xcode release, builds the SDK and Testing indexes, and opens a PR on this repo. It runs from a private companion repo, `blackpaw-studio/appwright-sdk-index`, on a Ghast ephemeral runner. Spec: `docs/specs/2026-12-13-sdk-index-automation.md`.
 
 ## How it runs
 
