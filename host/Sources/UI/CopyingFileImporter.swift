@@ -77,7 +77,7 @@ private struct CopyingFilePicker: UIViewControllerRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
 
     @MainActor
-    final class Coordinator: NSObject, UIDocumentPickerDelegate {
+    final class Coordinator: NSObject, UIDocumentPickerDelegate, UIAdaptivePresentationControllerDelegate {
         /// The wait for a transition in the way: the Files menu item or a sheet may still be closing.
         static let retryInterval: Duration = .milliseconds(30)
         static let maxRetries = 100
@@ -86,7 +86,10 @@ private struct CopyingFilePicker: UIViewControllerRepresentable {
         var parent: CopyingFilePicker
         weak var host: UIViewController?
         private var picker: CopyingDocumentPicker?
-        private var picked: [URL] = []
+        /// What the picker reported: the copies, or empty for a cancel. nil until it reports. For `asCopy` the system
+        /// may dismiss the picker before it finishes copying and calls back, so delivery waits for both.
+        private var outcome: [URL]?
+        private var isDismissed = false
         private var retry: Task<Void, Never>?
 
         init(parent: CopyingFilePicker) { self.parent = parent }
@@ -96,6 +99,7 @@ private struct CopyingFilePicker: UIViewControllerRepresentable {
                 guard picker == nil, retry == nil else { return }
                 retry = Task { [weak self] in await self?.presentWhenReady() }
             } else if let picker, picker.presentingViewController != nil {
+                if outcome == nil { outcome = [] }
                 picker.dismiss(animated: true)
             } else {
                 retry?.cancel()
@@ -124,11 +128,14 @@ private struct CopyingFilePicker: UIViewControllerRepresentable {
             picker.delegate = self
             picker.onDidDisappear = { [weak self, weak picker] in
                 guard let self, let picker, picker === self.picker else { return }
-                self.finish()
+                self.isDismissed = true
+                self.finishIfReady()
             }
             self.picker = picker
-            picked = []
+            outcome = nil
+            isDismissed = false
             top.present(picker, animated: true)
+            picker.presentationController?.delegate = self
         }
 
         /// The topmost view controller that is settled enough to present from, or nil to try again shortly.
@@ -140,18 +147,26 @@ private struct CopyingFilePicker: UIViewControllerRepresentable {
         }
 
         func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
-            picked = urls
+            outcome = urls
+            finishIfReady()
         }
 
         func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
-            picked = []
+            outcome = []
+            finishIfReady()
         }
 
-        /// The picker is gone (picked, cancelled or swiped away): close the binding, then report what was chosen.
-        private func finish() {
-            let urls = picked
-            picked = []
+        /// A swipe-down dismissal reports nothing else.
+        func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
+            if outcome == nil { outcome = [] }
+            finishIfReady()
+        }
+
+        /// Picked, cancelled or swiped away, and gone from the screen: close the binding, then report what was chosen.
+        private func finishIfReady() {
+            guard isDismissed, let urls = outcome, picker != nil else { return }
             picker = nil
+            outcome = nil
             parent.isPresented = false
             guard !urls.isEmpty else { return }
             parent.onCompletion(.success(urls))
