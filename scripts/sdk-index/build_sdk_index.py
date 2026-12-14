@@ -315,21 +315,33 @@ def read_paths_listing(path: Path) -> set[str]:
 
 
 def plan_additions(scan: "Scan", plan: Plan, prev_paths: set[str]) -> Plan:
-    """Files and symlinks under the SDK root that the previous SDK did not have (`prev_paths`), that the
-    previous index lacks, and whose parent directory already holds an indexed file or symlink. A file in a
-    brand-new directory is not added. Sorted by path."""
+    """Files and symlinks under the SDK root that the previous SDK did not have (`prev_paths`, judged by
+    archive path), that the previous index lacks, and whose directory already holds an indexed file or
+    symlink. A directory counts through the archive's symlinks: a new file in the real dir behind an indexed
+    symlinked dir (WebKit.framework -> System/Cryptexes/...) is added under the indexed path, and the build
+    resolves its `src` back to the real archive path. A file in a brand-new directory is not added. Sorted."""
     have = {rel for rel, _, _ in plan}
-    parents = {posixpath.dirname(rel) for rel, kind, _ in plan if kind in ("file", "symlink")}
-    added = []
-    for rel, e in sdk_entries(scan).items():
-        if rel in have or rel in prev_paths or posixpath.dirname(rel) not in parents:
+    indexed_dirs = {posixpath.dirname(rel) for rel, kind, _ in plan if kind in ("file", "symlink")}
+    start, aliases = len(scan.prefix) + 1, {}  # real dir (root-relative) -> indexed dirs that resolve to it
+    for d in sorted(indexed_dirs):
+        real = X.resolve_path(f"{scan.prefix}/{d}" if d else scan.prefix, scan.entries)
+        if real is not None and real.startswith(scan.prefix):
+            aliases.setdefault(real[start:], []).append(d)
+    added = {}
+    for archive_rel, e in sdk_entries(scan).items():
+        if archive_rel in prev_paths:
             continue
-        try:
-            check_rel_path(rel)
-        except IndexError_:
-            continue  # a path the app could not install anyway
-        added.append((rel, "file", None) if e.kind == X.S_IFREG else (rel, "symlink", e.link))
-    return sorted(added)
+        base, parent = posixpath.basename(archive_rel), posixpath.dirname(archive_rel)
+        for d in aliases.get(parent, ()):
+            rel = f"{d}/{base}" if d else base
+            if rel in have or rel in added or (e.kind == X.S_IFLNK and d != parent):
+                continue  # a symlink's relative target would not mean the same from the alias
+            try:
+                check_rel_path(rel)
+            except IndexError_:
+                continue  # a path the app could not install anyway
+            added[rel] = (rel, "file", None) if e.kind == X.S_IFREG else (rel, "symlink", e.link)
+    return sorted(added.values())
 
 
 def with_additions(report: Report, index: dict, added: Plan) -> Report:

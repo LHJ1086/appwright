@@ -220,6 +220,25 @@ class FromIndexTests(unittest.TestCase):
         self.assertNotIn("usr/lib/swift/Foo.swiftmodule", added)  # already indexed
         self.assertNotIn("System/Library/Frameworks/Unused.framework/Unused", added)
 
+    def test_a_new_file_in_a_symlinked_indexed_dir_is_added_under_the_indexed_path_with_its_real_src(self):
+        r, fw = f"./{S.ROOT}", "System/Library/Frameworks/Sym.framework"
+        real = "System/Cryptexes/OS/System/Library/Frameworks/Sym.framework"
+        entries = self.entries[:-1] + [
+            (f"{r}/{fw}", S.LNK, b"../../../" + real.encode()),
+            (f"{r}/{real}/Headers/Old.h", S.REG, S.blob("old", 80)),
+            (f"{r}/{real}/Headers/New.h", S.REG, S.blob("new", 90)),
+            (f"{r}/{real}/Other/Nested.h", S.REG, S.blob("n", 40)),  # real dir with no indexed alias
+        ] + self.entries[-1:]
+        plan = [(f"{fw}/Headers/Old.h", "file", None)]
+        prev = {f"{real}/Headers/Old.h"}  # newness is judged by the archive path
+        xip = S.build_xip(entries, chunk_bytes=900)
+        scan = B.scan_xip(X.BytesReader(xip.data))
+        added = B.plan_additions(scan, plan, prev)
+        self.assertEqual(added, [(f"{fw}/Headers/New.h", "file", None)])
+        index, _ = B.build_component(scan, X.BytesReader(xip.data), URL, plan + added, B.Expected.unchecked())
+        row = next(e for e in index["entries"] if e["path"] == f"{fw}/Headers/New.h")
+        self.assertEqual(row["src"], f"{S.ROOT}/{real}/Headers/New.h")
+
     def test_additions_are_sorted_and_stable(self):
         a = self.additions()
         self.assertEqual([x[0] for x in a], sorted(x[0] for x in a))
