@@ -30,7 +30,7 @@ import Testing
     }
 
     private func locator() -> SDKLocator {
-        SDKLocator(sdkRoot: sdkRoot, bundleResources: bundle, pin: { [pin] in $0 == "iphoneos" ? pin : nil })
+        SDKLocator(sdkRoot: sdkRoot, bundleResources: bundle, catalog: SDKCatalog.Catalog(pins: [pin]))
     }
 
     @Test func endToEndFixtureInstallsVerifiedTree() async throws {
@@ -114,12 +114,12 @@ import Testing
         #expect(try locator().sdkPath(for: "iphoneos") == installed.path)
     }
 
-    @Test func locatorReportsAnOlderInstallAsOutdated() throws {
-        let old = sdkRoot.appendingPathComponent("iphoneos-98.0")
+    @Test func locatorReportsAnInstallThatNoLongerMatchesTheIndexAsOutdated() throws {
+        let old = sdkRoot.appendingPathComponent("iphoneos-99.0")
         try FileManager.default.createDirectory(at: old, withIntermediateDirectories: true)
-        let manifest = SDKManifest(sdkName: "iphoneos", sdkVersion: "98.0", indexSHA256: String(repeating: "b", count: 64), files: 1, installedBytes: 1)
+        let manifest = SDKManifest(sdkName: "iphoneos", sdkVersion: "99.0", indexSHA256: String(repeating: "b", count: 64), files: 1, installedBytes: 1)
         try JSONEncoder().encode(manifest).write(to: old.appendingPathComponent(StagingArea.manifestName))
-        #expect(locator().status(for: "iphoneos") == .outdated(version: "98.0"))
+        #expect(locator().status(for: "iphoneos") == .outdated(version: "99.0"))
     }
 
     @Test func locatorFallsBackToABundledDeviceSDKAndAlwaysUsesTheBundledSimulatorSDK() throws {

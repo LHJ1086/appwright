@@ -28,7 +28,7 @@ import Testing
     }
 
     private func locator() -> SDKLocator {
-        SDKLocator(sdkRoot: sdkRoot, bundleResources: dir.url.appendingPathComponent("App.app"), pin: { [pin] in $0 == "iphoneos" ? pin : nil })
+        SDKLocator(sdkRoot: sdkRoot, bundleResources: dir.url.appendingPathComponent("App.app"), catalog: SDKCatalog.Catalog(pins: [pin]))
     }
 
     /// The fixture slice's files, read back out of the deflated fixture zip.

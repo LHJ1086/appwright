@@ -22,7 +22,7 @@ import Testing
     private func model(_ transport: any RangeTransport, awake: AwakeLog? = nil, toolchain: ToolchainGate = .unguarded) throws -> SDKSetupModel {
         let loader = SDKIndexLoader(bundled: Bytes(data: try SDKFixture.indexBytes()), remote: nil, pin: pin)
         let locator = SDKLocator(sdkRoot: sdkRoot, bundleResources: dir.url.appendingPathComponent("App.app"),
-                                 pin: { [pin] in $0 == "iphoneos" ? pin : nil })
+                                 catalog: SDKCatalog.Catalog(pins: [pin]))
         let sdkRoot = sdkRoot
         return SDKSetupModel(
             locator: locator, buildPlatform: .device,

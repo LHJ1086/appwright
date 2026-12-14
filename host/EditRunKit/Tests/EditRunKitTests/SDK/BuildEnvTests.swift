@@ -15,7 +15,7 @@ import Testing
 
     private func layout() -> ToolchainLayout {
         ToolchainLayout(resources: resources, frameworks: resources.appendingPathComponent("Frameworks"),
-                        sdks: SDKLocator(sdkRoot: sdkRoot, bundleResources: resources, pin: { [pin] in $0 == "iphoneos" ? pin : nil }))
+                        sdks: SDKLocator(sdkRoot: sdkRoot, bundleResources: resources, catalog: SDKCatalog.Catalog(pins: [pin])))
     }
 
     private func environment(_ platform: BuildPlatform) throws -> BuildEnvironment {

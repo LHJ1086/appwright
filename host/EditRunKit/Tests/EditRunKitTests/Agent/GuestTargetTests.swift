@@ -80,7 +80,7 @@ private func os(_ major: Int, _ minor: Int, _ patch: Int = 0) -> OperatingSystem
         let bundled = resources.url.appendingPathComponent("SDK/iphonesimulator")
         try FileManager.default.createDirectory(at: bundled, withIntermediateDirectories: true)
         try #"{"Version":"27.2"}"#.write(to: bundled.appendingPathComponent("SDKSettings.json"), atomically: true, encoding: .utf8)
-        let locator = SDKLocator(sdkRoot: resources.url.appendingPathComponent("none"), bundleResources: resources.url, pin: { _ in nil })
+        let locator = SDKLocator(sdkRoot: resources.url.appendingPathComponent("none"), bundleResources: resources.url, catalog: SDKCatalog.Catalog(pins: []))
         #expect(locator.sdkVersion(for: "iphonesimulator") == "27.2")
         #expect(locator.sdkVersion(for: "iphoneos") == nil)
     }
