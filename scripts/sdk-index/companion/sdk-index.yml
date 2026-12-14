@@ -1,0 +1,64 @@
+# Copy to blackpaw-studio/appwright-sdk-index as .github/workflows/sdk-index.yml (see docs/sdk-index-runner.md).
+# Weekly: detect a new Xcode release, build its SDK and Testing indexes, open a PR on the public repo.
+# The only secret is the org secret OP_SERVICE_ACCOUNT_TOKEN (dedicated vault), given to the one step that runs op.
+name: SDK index
+
+on:
+  schedule:
+    - cron: '17 9 * * 1' # Mondays 09:17 UTC
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Force this Xcode version (empty = detect)
+        type: string
+        default: ''
+      include_rc:
+        description: Let a release candidate count
+        type: boolean
+        default: false
+      dry_run:
+        description: Print the PR instead of opening it
+        type: boolean
+        default: true
+
+permissions: {}
+
+concurrency:
+  group: sdk-index
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: [self-hosted, macOS, ARM64, sdk-index]
+    timeout-minutes: 120
+    permissions:
+      issues: write # notify.sh files a failure issue here; the token reaches only that script
+    steps:
+      - name: Check out the public repo
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: blackpaw-studio/appwright
+          ref: main
+          fetch-depth: 0 # open_pr cuts its branch from origin/main and verifies in a worktree
+          persist-credentials: false
+
+      - name: Pin the blackpaw-fastlane clone
+        run: ruby scripts/sdk-index/fastlane_checkout.rb ensure
+
+      - name: Update the SDK index
+        env:
+          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
+          NOTIFY_GH_TOKEN: ${{ github.token }}
+          NOTIFY_REPO: ${{ github.repository }}
+          IN_VERSION: ${{ inputs.version }}
+          IN_INCLUDE_RC: ${{ inputs.include_rc }}
+          # a scheduled run has no inputs: it is a real run
+          IN_DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+          PATH: /Users/evan/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
+        run: |
+          args=()
+          [ -z "$IN_VERSION" ] || args+=(--version "$IN_VERSION")
+          [ "$IN_INCLUDE_RC" != true ] || args+=(--include-rc)
+          if [ "$IN_DRY_RUN" = true ]; then args+=(--dry-run); fi
+          # heavy is the machine-wide queue (2 slots); the scan and Swift builds qualify
+          heavy scripts/sdk-index/run_update.sh ${args[@]+"${args[@]}"}
