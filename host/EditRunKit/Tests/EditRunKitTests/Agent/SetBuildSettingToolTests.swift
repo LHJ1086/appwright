@@ -111,4 +111,18 @@ private func makeExecutor() throws -> (ProjectToolExecutor, ProjectStore, Projec
         let allowed = key.first { $0.key == "enum" }?.value
         #expect(allowed == .array(BuildSettings.Key.allCases.map { .string($0.rawValue) }))
     }
+
+    @Test(arguments: ["sdk_version", "sdkVersion", "sdk", "SDK_VERSION", "ios_sdk"])
+    func theAgentCannotChangeTheSDKAndIsToldWhoCan(_ key: String) {
+        let result = ToolValidator.validate(name: "set_build_setting", input: obj(#"{"key":"\#(key)","value":"27.3"}"#))
+        guard case let .failure(error) = result else { Issue.record("\(key) was accepted"); return }
+        #expect(error.message.contains("The iOS SDK can't be changed by the agent"))
+        #expect(error.message.contains("Build Settings"))
+    }
+
+    @Test func theToolDoesNotAdvertiseAnSDKSetting() throws {
+        let spec = try #require(AgentTools.specs.first { $0.name == "set_build_setting" })
+        #expect(!BuildSettings.Key.allCases.map(\.rawValue).contains { $0.contains("sdk") })
+        #expect(!spec.description.contains("sdk_version"))
+    }
 }
