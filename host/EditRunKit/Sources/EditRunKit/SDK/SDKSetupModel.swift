@@ -229,12 +229,19 @@ public final class SDKSetupModel {
     public func chooseFile() { isChoosingFile = true }
 
     public func importChosen(_ result: Result<URL, Error>) {
-        guard case .success(let url) = result, work == nil else { return }
+        guard case .success(let url) = result else { return }
+        guard work == nil else {
+            PickedCopy.discard(url)
+            return
+        }
         let installer = currentInstaller()
         phase = .importing(completed: 0, total: sizes?.installed ?? 0)
         work = Task { [weak self] in
             let scoped = url.startAccessingSecurityScopedResource()
-            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            defer {
+                if scoped { url.stopAccessingSecurityScopedResource() }
+                PickedCopy.discard(url)
+            }
             do {
                 _ = try await installer.importSlice(from: url)
                 self?.work = nil

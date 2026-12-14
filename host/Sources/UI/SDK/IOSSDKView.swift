@@ -28,7 +28,7 @@ struct IOSSDKView: View {
         .sheet(isPresented: $model.isSigningIn) {
             if let url = model.sizes?.signInURL { AppleSignInSheet(url: url, onSignedIn: model.signedIn) }
         }
-        .fileImporter(isPresented: $model.isChoosingFile, allowedContentTypes: [.zip], onCompletion: model.importChosen)
+        .copyingFileImporter(isPresented: $model.isChoosingFile, allowedContentTypes: [.zip], onCompletion: model.importChosen)
         .confirmationDialog("Delete the iOS SDK?", isPresented: $isConfirmingDelete, titleVisibility: .visible) {
             Button("Delete", role: .destructive, action: model.delete)
         } message: {

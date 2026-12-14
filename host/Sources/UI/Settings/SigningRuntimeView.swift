@@ -85,7 +85,7 @@ struct SigningRuntimeView: View {
         .settingsAccessibilityLayout()
         .navigationTitle("Signing & Runtime")
         .navigationBarTitleDisplayMode(.inline)
-        .fileImporter(isPresented: $isPickingFile, allowedContentTypes: Self.pickableTypes, onCompletion: fileChosen)
+        .copyingFileImporter(isPresented: $isPickingFile, allowedContentTypes: Self.pickableTypes, onCompletion: fileChosen)
         .sheet(item: $pending, onDismiss: { promptError = nil }) { file in
             P12PasswordSheet(fileName: file.name, initialError: promptError) { password in
                 let failure = await onImportFile(file.data, password)

@@ -92,6 +92,16 @@ private final class HeldFetch: @unchecked Sendable {
         #expect(fx.stagingContents().isEmpty)
     }
 
+    @Test func aPickedZipCopyInTmpIsDeletedOnceImported() async throws {
+        defer { fx.cleanUp() }
+        let zip = try shareSourceZip()
+        #expect(PickedCopy.isOwned(zip, in: PickedCopy.systemOwnedFolders))
+        let m = model()
+        m.importZip(.success(zip))
+        await m.settle()
+        #expect(!FileManager.default.fileExists(atPath: zip.path))
+    }
+
     @Test func aZipThatIsNotAProjectFailsWithItsMessage() async throws {
         defer { fx.cleanUp() }
         var zip = HostileZip()

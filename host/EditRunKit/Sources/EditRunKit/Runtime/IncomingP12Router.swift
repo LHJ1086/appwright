@@ -38,9 +38,7 @@ public final class IncomingP12Router {
     }
 
     /// The folders iOS copies incoming documents into.
-    public static var systemOwnedFolders: [URL] {
-        [URL.documentsDirectory.appending(path: "Inbox", directoryHint: .isDirectory), URL.temporaryDirectory]
-    }
+    public static var systemOwnedFolders: [URL] { PickedCopy.systemOwnedFolders }
 
     public static func claims(_ url: URL) -> Bool {
         url.isFileURL && ["p12", "pfx"].contains(url.pathExtension.lowercased())
@@ -93,8 +91,6 @@ public final class IncomingP12Router {
     public func dismissNotice() { notice = nil }
 
     private func removeIfOwnedCopy(_ url: URL) {
-        let path = url.resolvingSymlinksInPath().standardizedFileURL.path
-        let isOwned = ownedFolders.contains { path.hasPrefix($0.resolvingSymlinksInPath().standardizedFileURL.path + "/") }
-        if isOwned { remove(url) }
+        PickedCopy.discard(url, ownedFolders: ownedFolders, remove: remove)
     }
 }
