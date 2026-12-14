@@ -21,7 +21,7 @@ public struct SDKLocator: Sendable {
     public let bundleResources: URL
     private let pin: @Sendable (String) -> SDKCatalog.Pin?
 
-    public init(sdkRoot: URL, bundleResources: URL, pin: @escaping @Sendable (String) -> SDKCatalog.Pin? = SDKCatalog.pin(for:)) {
+    public init(sdkRoot: URL, bundleResources: URL, pin: @escaping @Sendable (String) -> SDKCatalog.Pin? = SDKCatalog.newest(sdkName:)) {
         self.sdkRoot = sdkRoot
         self.bundleResources = bundleResources
         self.pin = pin

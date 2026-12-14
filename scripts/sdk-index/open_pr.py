@@ -5,7 +5,7 @@ usage: open_pr.py --detect <json> --sdk-index <json> --testing-index <json> --re
                   [--toolchain <json>] [--dry-run] [--repo OWNER/NAME] [--scratch-root DIR] [--base REF]
 
 Makes a scratch worktree at origin/main on branch sdk-index/<ref>, copies in the index files, moves the SDK
-pin with pins.py, commits, checks that the branch is exactly one commit that touches only the expected paths,
+pin to the catalog with pins.py add (older SDKs stay listed), commits, checks that the branch is exactly one commit that touches only the expected paths,
 pushes and runs `gh pr create` (a draft when verification failed, with the log tail in a collapsed block).
 A leftover local branch, worktree or remote branch (without a PR) from an earlier failed run is replaced, and
 the scratch worktree and local branch are removed afterwards, success or not. --base other than origin/main
@@ -216,8 +216,8 @@ def render_body(inputs: Inputs, verified: bool, has_testing_pin: bool = False) -
     d = inputs.detect
     n = rc_number(d)
     rc_banner = large_addition_note(inputs.report) + ("" if n is None else (
-        f"**This is a release candidate (RC {n}), not a final Xcode release.** Merging pins the app to the RC's SDK "
-        "index. A newer RC or the final will replace this PR automatically.\n\n"))
+        f"**This is a release candidate (RC {n}), not a final Xcode release.** Merging adds the RC's SDK "
+        "index to the catalog. A newer RC or the final will replace this PR automatically.\n\n"))
     return string.Template(TEMPLATE.read_text()).substitute(
         toolchain_note=toolchain_note(inputs.toolchain), rc_banner=rc_banner, verification=verification, xcode_version=_plain(d["xcodeVersion"]), xcode_build=_plain(d["xcodeBuild"]),
         sdk_version=_plain(d["sdkVersion"]), url=_plain(d["url"]), xip_size=f"{sdk['xip']['size']:,}",
@@ -234,7 +234,7 @@ def _differs_from_main(inputs: Inputs, read_main: Callable[[str], Optional[bytes
             return True
     want = pins.Pin("iphoneos", inputs.detect["sdkVersion"], hashlib.sha256(sdk_bytes).hexdigest(),
                     sdk_name.removesuffix(".json"))
-    return pins.read_pins_text(main_catalog)["iphoneos"] != want
+    return want not in pins.read_pins_text(main_catalog)["iphoneos"]
 
 
 @dataclass(frozen=True)
@@ -276,7 +276,7 @@ def plan_commands(inputs: Inputs, repo_root: Path, scratch: Path, repo: str, dra
             ["cp", str(inputs.sdk_path), str(index_dir / sdk_name)],
             ["cp", str(inputs.testing_path), str(index_dir / testing_name)],
             ["cp", str(inputs.sdk_path.with_name(listing_name)), str(index_dir / listing_name)],
-            ["python3", "-I", str(index_dir / "pins.py"), "update", "iphoneos", "--sdk-version", d["sdkVersion"],
+            ["python3", "-I", str(index_dir / "pins.py"), "add", "--sdk-version", d["sdkVersion"],
              "--sha256", sha, "--resource-name", sdk_name.removesuffix(".json"), "--file", str(catalog)],
             ["git", "-C", str(scratch), "add", "--", *paths],
             ["git", "-C", str(scratch), "commit", "-m", title],

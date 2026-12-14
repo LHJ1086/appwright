@@ -72,7 +72,7 @@ struct IOSSDKView: View {
         Section {
             Button(action: model.chooseFile) { Label("Import from a Mac", systemImage: "laptopcomputer.and.arrow.down") }
         } footer: {
-            Text("On a Mac with Xcode \(SDKCatalog.iphoneos.sdkVersion), run make-sdk-slice.py with --zip, then choose the zip here.")
+            Text("On a Mac with Xcode \(SDKCatalog.iphoneos[0].sdkVersion /* TODO(multi-sdk B) */), run make-sdk-slice.py with --zip, then choose the zip here.")
         }
     }
 
@@ -98,7 +98,7 @@ struct IOSSDKView: View {
         Section {
             SDKProgressRow(title: "Importing", completed: completed, total: total)
         } footer: {
-            Text("Every file is checked against Apple's iOS \(SDKCatalog.iphoneos.sdkVersion) SDK.")
+            Text("Every file is checked against Apple's iOS \(SDKCatalog.iphoneos[0].sdkVersion /* TODO(multi-sdk B) */) SDK.")
         }
     }
 

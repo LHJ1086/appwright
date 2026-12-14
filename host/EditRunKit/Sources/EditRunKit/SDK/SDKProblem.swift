@@ -15,7 +15,7 @@ public struct SDKProblem: Equatable, Sendable {
     public let message: String
     public let action: Action
 
-    private static var version: String { SDKCatalog.iphoneos.sdkVersion }
+    private static var version: String { SDKCatalog.iphoneos[0].sdkVersion }
 
     public static func download(_ error: SDKDownloadError) -> SDKProblem {
         switch error {

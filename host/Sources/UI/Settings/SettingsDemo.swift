@@ -98,7 +98,7 @@ struct SettingsDemoScenario: ScriptedScenario {
             case .sdkErrorSession: .failed(.download(.sessionExpired))
             case .sdkErrorStorage: .failed(.download(.insufficientStorage(needed: 463_042_452, available: 118_400_000)))
             case .sdkErrorImport: .failed(.importing(.checksumMismatch("System/Library/Frameworks/UIKit.framework/UIKit.tbd")))
-            case .sdkInstalled, .sdkInstalledRow: .installed(version: SDKCatalog.iphoneos.sdkVersion, bytes: 83_102_740)
+            case .sdkInstalled, .sdkInstalledRow: .installed(version: SDKCatalog.iphoneos[0].sdkVersion /* TODO(multi-sdk B) */, bytes: 83_102_740)
             default: nil
             }
         }
@@ -149,7 +149,7 @@ struct SettingsDemoScenario: ScriptedScenario {
         let scene = fromLaunchArguments(args)?.scene
         guard let phase = scene?.sdkPhase ?? (args.contains("-sdk-missing") ? .missing : nil) else { return nil }
         let nowhere = FileManager.default.temporaryDirectory.appendingPathComponent("sdk-demo-\(UUID().uuidString)")
-        let pin = SDKCatalog.iphoneos
+        let pin = SDKCatalog.iphoneos[0] // TODO(multi-sdk B)
         let loader = SDKIndexLoader(bundled: FileIndexSource(url: nowhere), remote: nil, pin: pin)
         let sizes = SDKSetupModel.Sizes(download: 308_694_968, installed: 83_102_740,
                                         xipURL: URL(string: "https://download.developer.apple.com/Developer_Tools/Xcode_27.2/Xcode_27.2.xip")!)

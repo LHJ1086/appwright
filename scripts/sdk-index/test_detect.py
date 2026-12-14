@@ -210,6 +210,16 @@ class DetectTests(unittest.TestCase):
                        has_pr=lambda _r: False)
             self.assertEqual(json.loads(out.getvalue()).get("xcodeVersion"), want)
 
+    def test_the_default_pin_is_the_newest_entry_of_the_catalog_list(self):
+        import tempfile
+        import pins
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "SDKCatalog.swift"
+            path.write_text(pins.DEFAULT_FILE.read_text())
+            pins.add_pin(path, "27.3", "b" * 64, "iphoneos-27.3")
+            pins.add_pin(path, "26.4", "c" * 64, "iphoneos-26.4")
+            self.assertEqual(D.default_pin(path).sdk_version, "27.3")
+
     def test_cli_fails_loudly_on_an_unusable_feed(self):
         err = io.StringIO()
         with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):

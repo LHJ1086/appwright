@@ -6,7 +6,7 @@ extension SDKSetupModel {
     /// The app's model: the bundled index, Application Support for the SDK, URLSession downloads.
     static func live(bundleResources: URL, buildPlatform: BuildPlatform) -> SDKSetupModel {
         let locator = SDKLocator(sdkRoot: SDKLocator.defaultRoot(), bundleResources: bundleResources)
-        let pin = SDKCatalog.iphoneos
+        let pin = SDKCatalog.iphoneos[0] // TODO(multi-sdk B)
         let index = bundleResources.appendingPathComponent("SDKIndex/\(pin.resourceName).json")
         let loader = SDKIndexLoader(bundled: FileIndexSource(url: index), remote: nil, pin: pin)
         return SDKSetupModel(

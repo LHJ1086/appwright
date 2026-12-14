@@ -30,7 +30,7 @@ cat "$WORK/report.json"
 echo "== verify (installs the SDK from the new index, compiles the samples)"
 git -C "$REPO" worktree add --detach "$VERIFY_WT" "$BASE" > /dev/null
 cp "$SDK_JSON" "$TESTING_JSON" "$VERIFY_WT/scripts/sdk-index/"
-python3 -I "$VERIFY_WT/scripts/sdk-index/pins.py" update iphoneos --sdk-version "$SDK_VERSION" --sha256 "$SDK_SHA" \
+python3 -I "$VERIFY_WT/scripts/sdk-index/pins.py" add --sdk-version "$SDK_VERSION" --sha256 "$SDK_SHA" \
   --resource-name "iphoneos-$SDK_VERSION" --file "$VERIFY_WT/$CATALOG"
 XIP_URL="$URL" SLICE=- TOOLCHAIN_REPORT="$WORK/toolchain.json" "$VERIFY_WT/scripts/sdk-e2e.sh" > "$WORK/verify.log" 2>&1 || echo "verify exited non-zero"
 tail -n 12 "$WORK/verify.log"

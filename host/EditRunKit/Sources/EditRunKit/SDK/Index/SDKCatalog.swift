@@ -14,13 +14,38 @@ public enum SDKCatalog {
         }
     }
 
-    /// The device SDK this toolchain links against. Rebuild the index with
-    /// scripts/sdk-index/build_sdk_index.py and update the hash when the toolchain moves.
-    public static let iphoneos = Pin(sdkName: "iphoneos", sdkVersion: "27.2",
-                                     indexSHA256: "340309026235772f644e24ea68c282059c2bbbbcc23e7fe6713134b20eed7bd6",
-                                     resourceName: "iphoneos-27.2")
+    /// The device SDKs this toolchain can read, newest first. One literal per version; the index
+    /// automation adds entries (scripts/sdk-index/pins.py add), so keep each in this exact shape.
+    public static let iphoneos: [Pin] = [
+        Pin(sdkName: "iphoneos", sdkVersion: "27.2",
+            indexSHA256: "340309026235772f644e24ea68c282059c2bbbbcc23e7fe6713134b20eed7bd6",
+            resourceName: "iphoneos-27.2"),
+    ]
 
-    public static func pin(for sdkName: String) -> Pin? { sdkName == iphoneos.sdkName ? iphoneos : nil }
+    /// A set of pins. Constructed once by the app and injected, so DEBUG builds and tests can add entries.
+    public struct Catalog: Sendable, Equatable {
+        public let pins: [Pin]
+
+        public init(pins: [Pin]) { self.pins = pins }
+
+        public static let bundled = Catalog(pins: SDKCatalog.iphoneos)
+
+        /// The pins of one SDK, newest version first.
+        public func pins(sdkName: String) -> [Pin] {
+            pins.filter { $0.sdkName == sdkName }
+                .sorted { $0.sdkVersion.compare($1.sdkVersion, options: .numeric) == .orderedDescending }
+        }
+
+        public func pin(sdkName: String, version: String) -> Pin? {
+            pins.first { $0.sdkName == sdkName && $0.sdkVersion == version }
+        }
+
+        public func newest(sdkName: String) -> Pin? { pins(sdkName: sdkName).first }
+    }
+
+    /// Lookups in the bundled catalog.
+    public static func pin(sdkName: String, version: String) -> Pin? { Catalog.bundled.pin(sdkName: sdkName, version: version) }
+    public static func newest(sdkName: String) -> Pin? { Catalog.bundled.newest(sdkName: sdkName) }
 
     /// Where a published copy of the index lives. Nil until public hosting is decided; the
     /// bundled copy is enough to ship.

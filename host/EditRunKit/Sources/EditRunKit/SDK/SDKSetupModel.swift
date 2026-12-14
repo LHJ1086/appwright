@@ -117,7 +117,7 @@ public final class SDKSetupModel {
 
     /// Re-reads what's installed. The phase stays put while a download or import runs.
     public func refresh() {
-        let status = locator.status(for: SDKCatalog.iphoneos.sdkName)
+        let status = locator.status(for: SDKCatalog.iphoneos[0].sdkName)
         if case .installed = status { isDeviceSDKInstalled = true } else { isDeviceSDKInstalled = false }
         guard work == nil else { return }
         switch status {

@@ -31,7 +31,7 @@ func config() -> SDKDownloadConfig {
 
 let session: any AppleSessionProvider = argument("--cookie-env").map { EnvironmentAppleSession(variable: $0) } ?? DummySession()
 let installer = SDKInstaller.live(
-    loader: SDKIndexLoader(bundled: FileIndexSource(url: URL(fileURLWithPath: indexPath)), remote: nil, pin: SDKCatalog.iphoneos),
+    loader: SDKIndexLoader(bundled: FileIndexSource(url: URL(fileURLWithPath: indexPath)), remote: nil, pin: SDKCatalog.iphoneos[0]), // TODO(multi-sdk B)
     session: session, sdkRoot: URL(fileURLWithPath: out),
     config: config(), xipURL: url, cookieScope: CookieScope(origin: url))  // the origin is the URL given: a local server or Apple's host
 let sampler = MemorySampler()
