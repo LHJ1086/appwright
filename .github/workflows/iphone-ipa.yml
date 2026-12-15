@@ -41,6 +41,10 @@ jobs:
     outputs:
       toolchain_key: ${{ steps.keys.outputs.toolchain }}
       native_key: ${{ steps.keys.outputs.native }}
+      tablegen_key: ${{ steps.keys.outputs.tablegen }}
+      llvm_key: ${{ steps.keys.outputs.llvm }}
+      cmark_key: ${{ steps.keys.outputs.cmark }}
+      llvm_hit: ${{ steps.llvm.outputs.cache-hit }}
       toolchain_hit: ${{ steps.lookup.outputs.cache-hit }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -61,11 +65,16 @@ jobs:
         id: keys
         env:
           NATIVE_RECIPE: ${{ hashFiles('scripts/fetch-toolchain-sources.sh', 'scripts/build-host.sh', 'patches/*.patch') }}
+          TABLEGEN_RECIPE: ${{ hashFiles('scripts/build-host-tablegen.sh') }}
+          CROSS_RECIPE: ${{ hashFiles('scripts/build-ios.sh') }}
           DEVICE_RECIPE: ${{ hashFiles('scripts/build-ios.sh', 'scripts/package-toolchain.sh', 'host/Toolchain/*') }}
         run: |
           tools="$(cmake --version | sed -n '1s/^cmake version //p')-$(ninja --version)"
           echo "native=appwright-native-v1-27B52-arm64-$tools-$NATIVE_RECIPE" >> "$GITHUB_OUTPUT"
           echo "toolchain=appwright-ios-v1-27B52-arm64-$tools-$NATIVE_RECIPE-$DEVICE_RECIPE" >> "$GITHUB_OUTPUT"
+          echo "tablegen=appwright-tablegen-v1-27B52-arm64-$tools-$NATIVE_RECIPE-$TABLEGEN_RECIPE" >> "$GITHUB_OUTPUT"
+          echo "llvm=appwright-ios-llvm-v1-27B52-arm64-$tools-$NATIVE_RECIPE-$TABLEGEN_RECIPE-$CROSS_RECIPE" >> "$GITHUB_OUTPUT"
+          echo "cmark=appwright-ios-cmark-v1-27B52-arm64-$tools-$NATIVE_RECIPE-$CROSS_RECIPE" >> "$GITHUB_OUTPUT"
       - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
         id: lookup
         with:
@@ -74,6 +83,14 @@ jobs:
           path: |
             work/dist/ToolchainKit.xcframework
             work/ci/resource-input
+
+      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        if: ${{ steps.lookup.outputs.cache-hit != 'true' }}
+        id: llvm
+        with:
+          lookup-only: true
+          key: ${{ steps.keys.outputs.llvm }}
+          path: work/ci/appwright-device-llvm.tar.gz
 
   native-tools:
     name: Build macOS bootstrap tools
@@ -85,7 +102,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
         id: native
         with:
           key: ${{ needs.prepare.outputs.native_key }}
@@ -109,6 +126,11 @@ jobs:
             rsync -a "$host/swift-macosx-arm64/$directory/" "$stage/swift-macosx-arm64/$directory/"
           done
           tar -C "$RUNNER_TEMP/native" -cf - work | gzip -1 > work/ci/appwright-native.tar.gz
+      - uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
+        if: ${{ steps.native.outputs.cache-hit != 'true' }}
+        with:
+          key: ${{ needs.prepare.outputs.native_key }}
+          path: work/ci/appwright-native.tar.gz
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: appwright-native-tools
@@ -118,34 +140,128 @@ jobs:
           compression-level: 0
           overwrite: true
 
+  tablegen:
+    name: Build macOS TableGen executables
+    needs: prepare
+    if: ${{ needs.prepare.outputs.toolchain_hit != 'true' && needs.prepare.outputs.llvm_hit != 'true' }}
+    runs-on: xcode-27
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        id: tablegen
+        with:
+          key: ${{ needs.prepare.outputs.tablegen_key }}
+          path: work/ci/appwright-tablegen.tar.gz
+      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        if: ${{ steps.tablegen.outputs.cache-hit != 'true' }}
+        id: native
+        with:
+          key: ${{ needs.prepare.outputs.native_key }}
+          path: work/ci/appwright-native.tar.gz
+      - name: Stage the pinned native generators
+        if: ${{ steps.tablegen.outputs.cache-hit != 'true' }}
+        env:
+          NATIVE_CACHE_HIT: ${{ steps.native.outputs.cache-hit }}
+        run: |
+          dir=work/build/host/llvm-macosx-arm64/bin
+          tools=("$dir/llvm-tblgen" "$dir/clang-tblgen")
+          mkdir -p "$dir" work/ci
+          if [[ "$NATIVE_CACHE_HIT" == true ]]; then
+            tar -xzf work/ci/appwright-native.tar.gz "${tools[@]}"
+          else
+            scripts/fetch-toolchain-sources.sh
+            scripts/build-host-tablegen.sh
+            cp work/build/host-tablegen/bin/{llvm-tblgen,clang-tblgen} "$dir/"
+          fi
+          for tool in "${tools[@]}"; do
+            test "$(xcrun lipo -archs "$tool")" = arm64
+            xcrun vtool -show-build "$tool" | awk '$1 == "platform" && $2 == "MACOS" { mac=1 } END { exit !mac }'
+          done
+          tar -czf work/ci/appwright-tablegen.tar.gz "${tools[@]}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: appwright-tablegen
+          path: work/ci/appwright-tablegen.tar.gz
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+          overwrite: true
+
   device-llvm:
     name: Cross-build LLVM for iPhone
-    needs: native-tools
+    needs: [prepare, tablegen]
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && needs.prepare.outputs.toolchain_hit != 'true' && (needs.prepare.outputs.llvm_hit == 'true' || needs.tablegen.result == 'success') }}
     runs-on: xcode-27
     timeout-minutes: 360
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        id: llvm
         with:
-          name: appwright-native-tools
+          key: ${{ needs.prepare.outputs.llvm_key }}
+          path: work/ci/appwright-device-llvm.tar.gz
+          fail-on-cache-miss: ${{ needs.prepare.outputs.llvm_hit == 'true' }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        if: ${{ steps.llvm.outputs.cache-hit != 'true' }}
+        with:
+          name: appwright-tablegen
           path: ${{ runner.temp }}
-      - name: Fetch sources and build device libraries
+      - name: Cross-build LLVM and archive the device build tree
+        if: ${{ steps.llvm.outputs.cache-hit != 'true' }}
         run: |
-          tar -xzf "$RUNNER_TEMP/appwright-native.tar.gz"
-          rm "$RUNNER_TEMP/appwright-native.tar.gz"
+          tar -xzf "$RUNNER_TEMP/appwright-tablegen.tar.gz"
           scripts/fetch-toolchain-sources.sh
           scripts/build-ios.sh ios llvm
-          scripts/build-ios.sh ios cmark
-      - name: Collect the device LLVM build with its CMake inputs
-        run: |
+          mkdir -p work/ci
+          tar -cf - work/build/ios/llvm work/build/host/llvm-macosx-arm64/bin |
+            gzip -1 > work/ci/appwright-device-llvm.tar.gz
           df -h "$GITHUB_WORKSPACE"
-          tar -cf - work/src work/build | gzip -1 > "$RUNNER_TEMP/appwright-device-llvm.tar.gz"
+      - uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
+        if: ${{ steps.llvm.outputs.cache-hit != 'true' }}
+        with:
+          key: ${{ needs.prepare.outputs.llvm_key }}
+          path: work/ci/appwright-device-llvm.tar.gz
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: appwright-device-llvm
-          path: ${{ runner.temp }}/appwright-device-llvm.tar.gz
+          path: work/ci/appwright-device-llvm.tar.gz
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+          overwrite: true
+
+  device-cmark:
+    name: Cross-build cmark for iPhone
+    needs: prepare
+    if: ${{ needs.prepare.outputs.toolchain_hit != 'true' }}
+    runs-on: xcode-27
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        id: cmark
+        with:
+          key: ${{ needs.prepare.outputs.cmark_key }}
+          path: work/ci/appwright-device-cmark.tar.gz
+      - name: Build and verify the cmark static archive
+        if: ${{ steps.cmark.outputs.cache-hit != 'true' }}
+        run: |
+          scripts/fetch-toolchain-sources.sh
+          scripts/build-ios.sh ios cmark
+          test "$(xcrun lipo -archs work/build/ios/cmark/src/libcmark-gfm.a)" = arm64
+          mkdir -p work/ci
+          tar -czf work/ci/appwright-device-cmark.tar.gz work/build/ios/cmark
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: appwright-device-cmark
+          path: work/ci/appwright-device-cmark.tar.gz
           if-no-files-found: error
           retention-days: 1
           compression-level: 0
@@ -153,7 +269,7 @@ jobs:
 
   device-swift:
     name: Cross-build Swift and package ToolchainKit
-    needs: [prepare, device-llvm]
+    needs: [prepare, native-tools, device-llvm, device-cmark]
     runs-on: xcode-27
     timeout-minutes: 360
     steps:
@@ -162,13 +278,20 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: appwright-device-llvm
+          pattern: appwright-@(native-tools|device-llvm|device-cmark)
           path: ${{ runner.temp }}
+          merge-multiple: true
       - name: Build and package the ARM64 toolchain
         run: |
-          tar -xzf "$RUNNER_TEMP/appwright-device-llvm.tar.gz"
-          rm "$RUNNER_TEMP/appwright-device-llvm.tar.gz"
+          tar -xzf "$RUNNER_TEMP/appwright-native.tar.gz" work/build/host/swift-macosx-arm64
+          for dependency in device-llvm device-cmark; do
+            tar -xzf "$RUNNER_TEMP/appwright-$dependency.tar.gz"
+            rm "$RUNNER_TEMP/appwright-$dependency.tar.gz"
+          done
+          rm "$RUNNER_TEMP/appwright-native.tar.gz"
+          scripts/fetch-toolchain-sources.sh
           grep -Fx "CMAKE_HOME_DIRECTORY:INTERNAL=$PWD/work/src/llvm-project/llvm" work/build/ios/llvm/CMakeCache.txt
+          grep -Fx "CMAKE_HOME_DIRECTORY:INTERNAL=$PWD/work/src/cmark" work/build/ios/cmark/CMakeCache.txt
           # Swift's Darwin archive rules use libLTO beside the native clang tools.
           # The transported native LLVM directory only holds the table generators.
           native_llvm=work/build/host/llvm-macosx-arm64
@@ -202,10 +325,40 @@ jobs:
           compression-level: 0
           overwrite: true
 
+  app-inputs:
+    name: Prepare iPhone dependencies and macro resources
+    if: ${{ !github.event.repository.private }}
+    runs-on: xcode-27
+    timeout-minutes: 30
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        id: inputs
+        with:
+          key: appwright-app-inputs-v1-27B52-arm64-${{ hashFiles('host/project.yml', 'host/Package.resolved', 'host/EditRunKit/Package.*', 'host/MacroCompat/*', 'scripts/fetch-lc-deps.sh', 'scripts/retag-plugins.sh', 'scripts/prepare-device-app-inputs.sh') }}
+          path: work/ci/appwright-app-inputs.tar.gz
+      - name: Fetch OpenSSL and resolve SwiftPM while staging macro resources
+        if: ${{ steps.inputs.outputs.cache-hit != 'true' }}
+        run: |
+          command -v xcodegen >/dev/null || brew install xcodegen
+          scripts/prepare-device-app-inputs.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: appwright-app-inputs
+          path: work/ci/appwright-app-inputs.tar.gz
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+          overwrite: true
+
   ipa:
     name: Archive and verify the ARM64 iPhone IPA
-    needs: [prepare, device-swift]
-    if: ${{ !cancelled() && needs.prepare.result == 'success' && (needs.prepare.outputs.toolchain_hit == 'true' || needs.device-swift.result == 'success') }}
+    needs: [prepare, device-swift, app-inputs]
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && needs.app-inputs.result == 'success' && (needs.prepare.outputs.toolchain_hit == 'true' || needs.device-swift.result == 'success') }}
     runs-on: xcode-27
     timeout-minutes: 60
     env:
@@ -229,17 +382,22 @@ jobs:
         with:
           name: appwright-device-toolchain
           path: ${{ runner.temp }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: appwright-app-inputs
+          path: ${{ runner.temp }}
       - name: Assemble inputs and archive Appwright
         env:
           TOOLCHAIN_CACHE_HIT: ${{ steps.toolchain.outputs.cache-hit }}
           LLVM_BUILD: ${{ github.workspace }}/work/ci/resource-input
+          SOURCE_PACKAGES_DIR: ${{ github.workspace }}/work/ci/source-packages
         run: |
           if [[ "$TOOLCHAIN_CACHE_HIT" != true ]]; then
             tar -xzf "$RUNNER_TEMP/appwright-toolchain.tar.gz"
           fi
+          tar -xzf "$RUNNER_TEMP/appwright-app-inputs.tar.gz"
           command -v xcodegen >/dev/null || brew install xcodegen
           scripts/make-resource-dir.sh ios
-          scripts/retag-plugins.sh ios
           scripts/build-device-ipa.sh "$VERSION_TAG"
       - name: Verify IPA contents and record its checksum
         run: |

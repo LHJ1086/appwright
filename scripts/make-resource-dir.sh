@@ -16,13 +16,18 @@ case "${1:-all}" in
 esac
 OUT=${OUT:-"$ROOT/work/dist/resource-dir"}
 LLVM_BUILD=${LLVM_BUILD:-"$ROOT/work/build/ios/llvm"}
-TC="$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr"
 
-# The headers sit under lib/clang/<major>/include; Xcode's runtime under the same <major>.
+# Open-source clang uses a major-only directory. Xcode can use the full version.
 HEADERS=$(ls -d "$LLVM_BUILD"/lib/clang/*/include 2>/dev/null | head -1)
 [ -n "$HEADERS" ] || { echo "no clang headers in $LLVM_BUILD (run scripts/build-ios.sh ios llvm)" >&2; exit 1; }
-MAJOR=$(basename "$(dirname "$HEADERS")")
-RT="$TC/lib/clang/$MAJOR/lib/darwin"
+HEADER_VERSION=$(basename "$(dirname "$HEADERS")")
+XCODE_RESOURCE_DIR=$(xcrun clang -print-resource-dir)
+RUNTIME_VERSION=$(basename "$XCODE_RESOURCE_DIR")
+if [[ "${HEADER_VERSION%%.*}" != "${RUNTIME_VERSION%%.*}" ]]; then
+  echo "Clang headers $HEADER_VERSION and Xcode runtime $RUNTIME_VERSION have different major versions" >&2
+  exit 1
+fi
+RT="$XCODE_RESOURCE_DIR/lib/darwin"
 for lib in "${LIBRARIES[@]}"; do
   [ -f "$RT/$lib" ] || { echo "missing $RT/$lib" >&2; exit 1; }
 done
@@ -39,4 +44,4 @@ for lib in "${LIBRARIES[@]}"; do
     *) echo "$RT/$lib has no arm64 slice" >&2; exit 1 ;;
   esac
 done
-echo "resource-dir: $(ls "$OUT/clang/include" | wc -l | tr -d ' ') headers, clang $MAJOR -> $OUT"
+echo "resource-dir: $(ls "$OUT/clang/include" | wc -l | tr -d ' ') headers, clang $HEADER_VERSION -> $OUT"

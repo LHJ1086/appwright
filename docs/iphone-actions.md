@@ -45,9 +45,47 @@ scripts/verify-device-ipa.sh work/dist/Appwright-v1.0-53.ipa
 | Execution limit | 6 hours per hosted job. See [Actions limits](https://docs.github.com/en/actions/reference/limits). |
 | Billing | GitHub documents free standard-runner usage for public repositories. The workflow gates the macOS build on the repository remaining public. See [Actions billing](https://docs.github.com/en/billing/concepts/product-billing/github-actions). |
 
-A cold build uses separate virtual machines for the macOS bootstrap, iPhoneOS LLVM and cmark, iPhoneOS Swift and ToolchainKit packaging, and the IPA. The native build and the two cross-build jobs use two Ninja jobs each. The LLVM handoff includes its CMake build tree and source checkout, because CMake generated files refer to the full workspace paths. The Swift job checks the workspace path before consuming the LLVM build. Intermediate artifacts expire after one day.
+## Parallel build graph
 
-The native cache is keyed by the Xcode build, CMake and Ninja versions, the pinned checkout script, the patches, and the native build script. The final cache additionally keys on the iPhone build and packaging scripts and the toolchain shim. It contains the device-only ToolchainKit and generated clang headers. A final cache hit skips rebuilding Swift and LLVM, and the app job rebuilds the Xcode-derived resources. A cache miss on a cold build can also use the same-run packaged toolchain artifact. See [GitHub cache limits and eviction](https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching).
+```mermaid
+flowchart LR
+    P[Verify Xcode and look up caches] --> N[macOS Swift bootstrap]
+    P --> T[macOS TableGen]
+    P --> C[iPhone cmark]
+    T --> L[iPhone LLVM]
+    N --> S[iPhone Swift and ToolchainKit]
+    L --> S
+    C --> S
+    S --> A[Archive and verify iPhone IPA]
+    D[OpenSSL and SwiftPM with concurrent macro staging] --> A
+```
+
+The iPhone LLVM build uses two executables built for macOS from the same pinned LLVM revision and patches. Its Ninja graph runs `llvm-tblgen` and `clang-tblgen` while compiling iPhoneOS archives. The macOS Swift build uses a separate runner and output tree. iPhone Swift joins the native Swift, iPhone LLVM and cmark outputs. Swift's `localization/CMakeLists.txt` invokes `swift-def-to-strings-converter` and `swift-serialize-diagnostics`, and `tools/swift-compatibility-symbols/CMakeLists.txt` invokes `swift-compatibility-symbols`. `BOOTSTRAPPING_MODE=HOSTTOOLS` selects Xcode's `swiftc` to compile Swift sources. The workflow retains the existing native build as the producer of the three helper executables.
+
+The [Ninja probe](https://github.com/LHJ1086/appwright/actions/runs/49482466752) found 269 object-file outputs in the closure of `llvm-tblgen` and 217 for `clang-tblgen`, with 194 shared outputs. One native TableGen job lets Ninja compile those shared objects once. Both generators were ARM64 macOS executables with a 27.0 deployment target, SDK 27.2, and only system dynamic libraries. They were executed successfully for `clang-resource-headers`, `LLVMTargetParser`, and `clangBasic` on the same free runner image. The cross-build Ninja graph contains the two native generator paths and uses `-target arm64-apple-ios17.0`. It contains no macOS Swift compiler path.
+
+cmark configures and builds with the iPhoneOS SDK on a clean runner without LLVM or macOS Swift build outputs. Macro plug-ins come from Xcode and are staged while OpenSSL is fetched and Xcode resolves and downloads the Swift packages. The archive runner consumes the prepared SwiftPM checkouts with `-skipPackageUpdates` and assembles the final clang resource directory once it has the generated clang headers. The workflow admits at most four build jobs from its cold graph at once. GitHub Free permits five concurrent standard macOS jobs and limits each job to six hours. [GitHub Actions limits](https://docs.github.com/en/actions/reference/limits)
+
+The cache keys for the legacy native build and final device-only ToolchainKit are unchanged on the same CI ref. A final hit skips all compiler producers. On a cold build, TableGen can use the native cache or compile the two targets independently. The TableGen executables, device LLVM CMake build tree, cmark, and app inputs have separate exact-key caches. The Swift job restores the device build trees at their original workspace paths and fetches the same source revisions. It checks both CMake source paths before consuming them. Native and device LLVM outputs are saved before artifact upload, so a transfer failure after compilation can reuse the cache on the next run. Completed producers also upload artifacts for same-run transfer. Intermediate artifacts expire after one day. Cache availability remains subject to [GitHub's cache limits and eviction rules](https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching).
+
+The `iphone-ipa-ci` deployment uses a skip marker for the deployment push while the original runs finish. The original in-flight and pending executions retain their workflow snapshots. A subsequent qualifying build on this ref can use the existing cache keys. Cache access is scoped to the branch, its default branch, and any eligible base branch. [Cache access restrictions](https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching#restrictions-for-accessing-a-cache) · [Skipping workflow runs](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/skip-workflow-runs)
+
+### Ninja concurrency measurements
+
+Two clean standard runners completed one build each at `-j2` and `-j3`. Times start after CMake configuration. Memory is summed descendant RSS sampled at roughly one-second intervals, which can count shared pages more than once and miss peaks between samples. Swap was zero before and after both iPhone LLVM samples. The [probe artifacts](https://github.com/LHJ1086/appwright/actions/runs/49482466752#artifacts) contain the generated graphs, commands, binary load information, and raw measurements.
+
+| Build | `-j2` elapsed | `-j2` peak RSS | `-j3` elapsed | `-j3` peak RSS |
+| --- | ---: | ---: | ---: | ---: |
+| macOS `llvm-tblgen` and `clang-tblgen` | 146.19 s | 648.0 MiB | 159.22 s | 974.3 MiB |
+| iPhone clang headers, `LLVMTargetParser`, and `clangBasic` | 731.69 s | 699.5 MiB | 704.38 s | 910.5 MiB |
+
+The iPhone LLVM sample ran 3.7% faster at `-j3` with 30.2% higher sampled RSS. TableGen ran 8.9% slower with 50.4% higher sampled RSS. The production default remains `JOBS_N=2`. Full Swift and LLVM peak memory and the complete IPA duration are still unmeasured under the parallel workflow.
+
+### Critical-path estimate
+
+The upstream [build measurements](../notes/sizes-and-builds.md) report about 75 minutes for the macOS build, 53 minutes for iPhone LLVM, and 23 minutes for iPhone Swift on a contended development machine. These give 151 minutes of serial compiler work before asset packaging. With roughly 4–5 minutes for the observed source fetch, configuration, and native TableGen build, the parallel compiler path is `max(75, 5 + 53) + 23 ≈ 98 minutes`, or about **53 minutes (35%) less** under those assumptions. Cmark and app input preparation sit off that path in the measured probes. The estimate excludes runner queueing, cache transfer, and the final archive and packaging. Actual GitHub end-to-end savings depend on all of those times.
+
+The [independent cmark run](https://github.com/LHJ1086/appwright/actions/runs/49483167694/job/152331409725) completed in 89 seconds including setup and source fetching. The [app input handoff](https://github.com/LHJ1086/appwright/actions/runs/49483579132) prepared its inputs in 86 seconds and consumed the artifact on a fresh runner in 71 seconds. The consumer checked that all four downloaded SwiftPM checkouts retained their revisions after resolution, verified OpenSSL's pinned stamp, and checked the iPhone plug-in. Xcode did not write a project lock at the originally assumed path when using a custom package checkout directory, so the workflow carries the verified checkouts.
 
 ## Source and dependency coverage
 
