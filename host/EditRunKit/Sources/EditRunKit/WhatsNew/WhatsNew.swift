@@ -44,6 +44,8 @@ public enum WhatsNew {
                     detail: "Each project keeps its SDK. Change it in the project's Build Settings."),
             Feature(symbol: "sparkles", title: "iOS 27.3",
                     detail: "The iOS 27.3 SDK is ready to download."),
+            Feature(symbol: "checkmark.diamond", title: "Tests",
+                    detail: "Write Swift Testing tests in a Tests folder and run them on your iPhone. The agent can run them too."),
         ]),
     ]
 }
