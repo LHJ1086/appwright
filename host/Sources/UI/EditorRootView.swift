@@ -87,6 +87,10 @@ extension EditorEnvironment {
             return EditorEnvironment(router: router, runLinks: runLinks, store: store, builder: model, session: session, documents: documents,
                                      scenario: welcome, agentSettings: welcome.settings, agent: agent)
         }
+        if let whatsNew = WhatsNewDemoScenario.fromLaunchArguments(arguments) {
+            return EditorEnvironment(router: router, runLinks: runLinks, store: store, builder: model, session: session, documents: documents,
+                                     scenario: whatsNew, agentSettings: whatsNew.settings, agent: agent)
+        }
         if let settingsDemo = SettingsDemoScenario.fromLaunchArguments(arguments) {
             return EditorEnvironment(router: router, runLinks: runLinks, store: store, builder: model, session: session, documents: documents,
                                      scenario: settingsDemo, agentSettings: settingsDemo.settings, agent: agent,
