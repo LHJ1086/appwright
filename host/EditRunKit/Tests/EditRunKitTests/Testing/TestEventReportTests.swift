@@ -45,4 +45,26 @@ enum TestingFixtures {
         let report = TestEventReport.parse(Data())
         #expect(report.passed == 0 && report.failed == 0 && !report.didFinish)
     }
+
+    private func stream(_ records: [String]) -> Data { Data((records.joined(separator: "\n") + "\n").utf8) }
+
+    private static let suiteRecord = #"{"kind":"test","payload":{"kind":"suite","id":"M.Suite"}}"#
+    private static let runEnded = #"{"kind":"event","payload":{"kind":"runEnded"}}"#
+    private static func issue(testID: String?) -> String {
+        let id = testID.map { #","testID":"\#($0)""# } ?? ""
+        return #"{"kind":"event","payload":{"kind":"issueRecorded","issue":{"isFailure":true,"isKnown":false},"messages":[{"text":"boom"}]\#(id)}}"#
+    }
+
+    /// A failing suite `init` or trait error is recorded against the suite, not a test function.
+    @Test func anIssueRecordedAgainstASuiteIsAFailure() {
+        let report = TestEventReport.parse(stream([Self.suiteRecord, Self.issue(testID: "M.Suite"), Self.runEnded]))
+        #expect(report.failed == 1)
+        #expect(report.failures.count == 1)
+    }
+
+    @Test func anIssueWithNoTestIDIsStillAFailure() {
+        let report = TestEventReport.parse(stream([Self.issue(testID: nil), Self.runEnded]))
+        #expect(report.failed == 1)
+        #expect(report.failures.first?.text == "boom")
+    }
 }

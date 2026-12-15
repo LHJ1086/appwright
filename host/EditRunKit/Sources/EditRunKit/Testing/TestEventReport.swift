@@ -37,6 +37,7 @@ public struct TestEventReport: Equatable, Sendable {
         var started: [String] = []
         var ended = Set<String>()
         var failures: [(id: String, failure: Failure)] = []
+        var anonymousIssues = 0
         var report = TestEventReport()
         for line in data.split(separator: UInt8(ascii: "\n")) {
             guard let record = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any] else { continue }
@@ -53,30 +54,33 @@ public struct TestEventReport: Equatable, Sendable {
             case ("event", "runEnded"):
                 report.didFinish = true
             case ("event", "issueRecorded"):
-                if let id = payload["testID"] as? String, let failure = failure(from: payload, testID: id) {
-                    failures.append((id, failure))
+                // Issues recorded against a suite (a failing init, a trait error) or with no test at all still fail the run.
+                let testID = payload["testID"] as? String
+                if let failure = failure(from: payload, testID: testID) {
+                    if testID == nil { anonymousIssues += 1 }
+                    failures.append((testID ?? "\u{0}issue\(anonymousIssues)", failure))
                 }
             default:
                 break
             }
         }
         let endedFunctions = ended.intersection(functions)
-        let failedIDs = Set(failures.map(\.id)).intersection(endedFunctions)
+        let failedIDs = Set(failures.map(\.id))
         report.failed = failedIDs.count
-        report.passed = endedFunctions.count - failedIDs.count
+        report.passed = endedFunctions.subtracting(failedIDs).count
         report.failures = failures.map(\.failure)
         report.runningTest = started.last { functions.contains($0) && !ended.contains($0) }.map(displayName)
         return report
     }
 
     /// A recorded issue that fails its test (not a known issue or a warning).
-    private static func failure(from payload: [String: Any], testID: String) -> Failure? {
+    private static func failure(from payload: [String: Any], testID: String?) -> Failure? {
         let issue = payload["issue"] as? [String: Any] ?? [:]
         guard issue["isKnown"] as? Bool != true, issue["isFailure"] as? Bool != false else { return nil }
         let messages = (payload["messages"] as? [[String: Any]] ?? []).compactMap { $0["text"] as? String }
         let source = issue["sourceLocation"] as? [String: Any] ?? [:]
         let line = source["line"] as? Int ?? 0
-        return Failure(test: displayName(testID), location: "\(projectPath(source)):\(line)",
+        return Failure(test: testID.map(displayName) ?? "(outside any test)", location: "\(projectPath(source)):\(line)",
                        text: messages.joined(separator: "\n"))
     }
 
