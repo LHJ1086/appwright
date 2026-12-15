@@ -29,6 +29,8 @@ final class ProjectEditorModel: AgentEditorHooks {
     private(set) var phase: BuildPhase?
     private(set) var isBuilding = false
     private(set) var lastReport: BuildReport?
+    /// Set when Run found the project's iOS SDK missing; the screen offers the download until this is cleared.
+    var missingSDK: MissingSDKRequest?
     private(set) var highlights: [String: [EditorHighlight]] = [:]
     private(set) var jump: EditorJump?
     /// The project's non-Swift files, newest list as of the last `refreshAssets()`.
@@ -289,6 +291,7 @@ final class ProjectEditorModel: AgentEditorHooks {
         let finished = now()
         phase = nil
         isBuilding = false
+        missingSDK = report.missingSDKVersion.map(MissingSDKRequest.init)
         guard report.didRun else { return }  // refused; the builder's `notice` says why
         lastReport = report
         session.record(projectID: project.id, projectName: project.name, report: report, at: finished)

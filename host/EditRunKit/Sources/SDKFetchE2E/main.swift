@@ -2,9 +2,12 @@ import EditRunKit
 import Foundation
 
 // sdk-fetch-e2e --url <xip url> --index <index.json> --out <dir> [--profile device|mac] [--concurrency n] [--window-mb n]
+//                [--cookie-env NAME] [--version 27.2]
 // The device profile (default) is what the iPhone app uses.
-// Installs the pinned iOS SDK from a local Range server into <out>/iphoneos-<ver>, the same
-// way the app does, with a dummy cookie. The index must match SDKCatalog's pin.
+// Installs the pinned iOS SDK into <out>/iphoneos-<ver>, the same way the app does. Without
+// --cookie-env it talks to a local Range server with a dummy cookie. With it, the download cookie is read
+// from that environment variable (a Cookie header value, as with-apple-cookie sets), for Apple's real host.
+// --version picks the cataloged SDK (default: the newest). The index must match that pin.
 
 struct DummySession: AppleSessionProvider {
     func downloadCookie() async throws -> AppleDownloadCookie { AppleDownloadCookie(name: "ADCDownloadAuth", value: "e2e-dummy")! }
@@ -26,10 +29,18 @@ func config() -> SDKDownloadConfig {
                              window: argument("--window-mb").flatMap(Int.init).map { $0 << 20 } ?? base.window)
 }
 
+let catalog = SDKCatalog.Catalog.bundled
+let pin = argument("--version").map { catalog.pin(sdkName: "iphoneos", version: $0) } ?? catalog.newest(sdkName: "iphoneos")
+guard let pin else {
+    FileHandle.standardError.write(Data("sdk-fetch-e2e: no cataloged iphoneos SDK \(argument("--version") ?? "")\n".utf8))
+    exit(2)
+}
+
+let session: any AppleSessionProvider = argument("--cookie-env").map { EnvironmentAppleSession(variable: $0) } ?? DummySession()
 let installer = SDKInstaller.live(
-    loader: SDKIndexLoader(bundled: FileIndexSource(url: URL(fileURLWithPath: indexPath)), remote: nil, pin: SDKCatalog.iphoneos),
-    session: DummySession(), sdkRoot: URL(fileURLWithPath: out),
-    config: config(), xipURL: url, cookieScope: CookieScope(origin: url))  // the local server stands in for Apple's host
+    loader: SDKIndexLoader(bundled: FileIndexSource(url: URL(fileURLWithPath: indexPath)), remote: nil, pin: pin),
+    session: session, sdkRoot: URL(fileURLWithPath: out),
+    config: config(), xipURL: url, cookieScope: CookieScope(origin: url))  // the origin is the URL given: a local server or Apple's host
 let sampler = MemorySampler()
 sampler.start()
 let started = Date()

@@ -36,9 +36,9 @@ struct AgentKit {
     /// Whether a Brave Search key exists right now. A new chat offers `web_search` only if so.
     let hasSearchKey: @Sendable () -> Bool
     /// Whether the iOS SDK is installed right now. A new chat offers `build` and `run` only if so.
-    let isBuildAvailable: @Sendable () -> Bool
+    let isBuildAvailable: @Sendable (_ projectSDK: String) -> Bool
     /// The minimum iOS builds target right now, for the system prompt of a new chat; nil where it isn't known.
-    let minimumOS: @Sendable () -> String?
+    let minimumOS: @Sendable (_ projectSDK: String) -> String?
     /// Background running (continued task, Live Activity, notifications). Nil where requests stay in the foreground.
     let background: BackgroundServices?
     /// The model that titles chats; nil falls back to the prompt's first line. The app uses Apple's on-device model.
@@ -62,8 +62,8 @@ struct AgentKit {
          web: AgentWeb? = nil,
          packages: PackageSetup? = nil,
          hasSearchKey: @escaping @Sendable () -> Bool = { false },
-         isBuildAvailable: @escaping @Sendable () -> Bool = { true },
-         minimumOS: @escaping @Sendable () -> String? = { nil },
+         isBuildAvailable: @escaping @Sendable (_ projectSDK: String) -> Bool = { _ in true },
+         minimumOS: @escaping @Sendable (_ projectSDK: String) -> String? = { _ in nil },
          background: BackgroundServices? = nil,
          titler: (any ChatTitling)? = nil) {
         self.web = web
@@ -125,10 +125,11 @@ struct AgentKit {
                  reference: Self.liveReference(),
                  assets: AssetDownloader(fetcher: URLSessionAssetFetcher(), resolver: SystemHostResolver()),
                  web: liveWeb(), packages: livePackages(), hasSearchKey: { (try? KeychainKeyStore.braveSearch.readKey()) != nil },
-                 isBuildAvailable: { BuildPaths.live().isSDKInstalled },
+                 isBuildAvailable: { BuildPaths.live().isSDKInstalled(version: $0) },
                  minimumOS: {
                      BuildPaths.live().toolchain.resolveTarget(platform: BuildPaths.target.platform,
-                                                               deviceOS: ProcessInfo.processInfo.operatingSystemVersion).minOS
+                                                               deviceOS: ProcessInfo.processInfo.operatingSystemVersion,
+                                                               projectSDK: $0).minOS
                  },
                  background: background, titler: ChatTitlerFactory.make())
     }

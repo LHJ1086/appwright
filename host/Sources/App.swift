@@ -16,7 +16,7 @@ struct OnDeviceSwiftApp: App {
     /// The notification center keeps its delegate weakly.
     @State private var notificationDelegate: AgentNotificationDelegate
     /// Getting the iOS SDK; gates building app-wide.
-    @State private var sdkSetup: SDKSetupModel
+    @State private var sdkSetup: SDKLibrary
     /// The live SDK model, which launch may offer; screenshot scenes state theirs.
     private let isSDKSetupLive: Bool
 
@@ -42,6 +42,11 @@ struct OnDeviceSwiftApp: App {
         Task { AppShortcutsRefresh.update() }
         let installRoot = Self.installRoot(DebugLaunch.arguments)
         Task.detached(priority: .utility) { GuestInstaller(root: installRoot).sweepAbandonedSnapshots() }
+        // Module caches used to be one per target; each SDK version has its own now, so the old folders are dead weight.
+        let caches = BuildPaths.live().caches
+        Task.detached(priority: .utility) {
+            ModuleCachePath.removeLegacy(in: caches, targets: RunConfig.Target.allCases.map(\.rawValue))
+        }
         #if DEBUG
         // Scripts can't tap the system's "Open in Appwright?" prompt that `simctl openurl` raises, so `-open-run-link <url>`
         // hands the link to the same router at launch, where it waits for the app to be ready like a cold-start link.
@@ -61,11 +66,12 @@ struct OnDeviceSwiftApp: App {
     }
 
     /// The live model, and whether it is the live one; screenshot scenes state their own.
-    static func makeSDKSetup(_ args: [String]) -> (model: SDKSetupModel, isLive: Bool) {
+    static func makeSDKSetup(_ args: [String]) -> (model: SDKLibrary, isLive: Bool) {
         #if DEBUG
         if let demo = SettingsDemoScenario.sdkSetup(args) { return (demo, false) }
         #endif
-        return (SDKSetupModel.live(bundleResources: Bundle.main.resourceURL!, buildPlatform: BuildPaths.target.platform), true)
+        return (SDKLibrary.live(catalog: AppCatalog.shared, projectsRoot: BuildPaths.live().projectsRoot,
+                                bundleResources: Bundle.main.resourceURL!, buildPlatform: BuildPaths.target.platform), true)
     }
 
     /// Where guests install. The UI demo runs on a scratch project store, so it gets a scratch install root too.
@@ -81,7 +87,7 @@ struct OnDeviceSwiftApp: App {
         #if DEBUG
         if UIDemo.Scene.fromLaunchArguments(args) != nil { return UIDemo.projectStore() }
         #endif
-        return ProjectStore(root: BuildPaths.live().projectsRoot)
+        return ProjectStore(root: BuildPaths.live().projectsRoot, defaultSDKVersion: AppCatalog.defaultSDKVersion)
     }
 
     /// Guest notifications' center (P-12): Appwright's own, except in the notify e2e, which grants authorization
@@ -118,6 +124,7 @@ struct OnDeviceSwiftApp: App {
             }
             .environment(runtime)
             .environment(sdkSetup)
+            .environment(incomingP12)
             .sheet(isPresented: Bindable(sdkSetup).isPresentingSetup) { SDKSetupSheet().environment(sdkSetup) }
             // SideStore's and AltStore's certificate export calls back with appwright://certificate?cert=…&password=….
             // An agent link opens the project's sheet, a run link launches the app; anything else falls through to the runtime.

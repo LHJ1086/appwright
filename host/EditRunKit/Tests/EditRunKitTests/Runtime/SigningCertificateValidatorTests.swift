@@ -13,14 +13,14 @@ import Foundation
 
     /// Stands in for LiveContainer's `getCertTeamIdWithKeyData`: reads the fixture's team ID only when handed
     /// the fixture's exact bytes and password.
-    static func signerReader(_ certificate: ImportedCertificate) -> String? {
+    static func signerReader(_ certificate: ImportedCertificate) -> SignerRead {
         certificate.p12 == SideStoreCertificateFixture.p12 && certificate.password == SideStoreCertificateFixture.password
-            ? SideStoreCertificateFixture.teamId : nil
+            ? .teamId(SideStoreCertificateFixture.teamId) : .unreadable
     }
 
     @MainActor @Test func sideStoreExportIsImported() async {
         let store = MemoryStore()
-        let validator = SigningCertificateValidator(readTeamId: Self.signerReader)
+        let validator = SigningCertificateValidator(read: Self.signerReader)
         let coordinator = CertificateImportCoordinator(gate: CertificateImportGate(store: store),
                                                        validate: { validator.validate($0) })
         coordinator.arm()
@@ -30,15 +30,31 @@ import Foundation
                                                      password: SideStoreCertificateFixture.password))
     }
 
+    func validate(_ read: SignerRead) -> Result<String, CertificateImportRejection> {
+        SigningCertificateValidator { _ in read }
+            .validate(ImportedCertificate(p12: SideStoreCertificateFixture.p12, password: "any"))
+    }
+
     @Test func unreadableP12IsRejectedAtOpenP12() {
-        let validator = SigningCertificateValidator { _ in nil }
-        let certificate = ImportedCertificate(p12: SideStoreCertificateFixture.p12, password: "wrong")
-        #expect(validator.validate(certificate) == .failure(.openP12))
+        #expect(validate(.unreadable) == .failure(.openP12))
+    }
+
+    @Test func aKnownWrongPasswordSaysSo() {
+        #expect(validate(.wrongPassword) == .failure(.wrongPassword))
+    }
+
+    @Test func signerThatCouldNotLoadIsNotBlamedOnTheFile() {
+        #expect(validate(.signerUnavailable) == .failure(.signerUnavailable))
     }
 
     @Test func certificateWithoutTeamIdIsRejectedAtTeamId() {
-        let validator = SigningCertificateValidator { _ in "" }
-        let certificate = ImportedCertificate(p12: SideStoreCertificateFixture.p12, password: SideStoreCertificateFixture.password)
-        #expect(validator.validate(certificate) == .failure(.teamId))
+        #expect(validate(.teamId("")) == .failure(.teamId))
+    }
+
+    @Test func eachRejectionExplainsItselfDifferently() throws {
+        let messages = try [CertificateImportRejection.openP12, .wrongPassword, .signerUnavailable, .teamId]
+            .map { try #require($0.errorDescription) }
+        #expect(Set(messages).count == messages.count)
+        #expect(!CertificateImportRejection.signerUnavailable.stage.isEmpty)
     }
 }

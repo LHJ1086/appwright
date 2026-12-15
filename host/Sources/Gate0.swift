@@ -69,7 +69,7 @@ struct Gate0: Sendable {
         let jsonl = JSONLWriter(url: dir.appendingPathComponent(Self.jsonlName))
 
         // Run 1 is cold by construction; every run (1 included) then uses the warm cache path.
-        try? fm.removeItem(at: runner.caches.appendingPathComponent("ModuleCache-\(target.rawValue)"))
+        try? fm.removeItem(at: runner.moduleCache(for: target))
         let config = RunConfig(sample: Self.sample, target: target, cache: .warm, bundleIdMode: .fixed)
 
         var records: [Gate0Record] = []

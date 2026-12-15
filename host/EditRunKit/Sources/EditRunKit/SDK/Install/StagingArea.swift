@@ -76,14 +76,4 @@ struct StagingArea: Sendable {
 
     /// Cancels: deletes the staging dir and its journal.
     func discard() throws { try fileSystem.removeItem(stagingURL) }
-
-    /// Deletes every other version of this SDK, installed or staged.
-    func removeOtherVersions() throws {
-        let keep: Set = [installURL.lastPathComponent, stagingURL.lastPathComponent]
-        for url in try fileSystem.contentsOfDirectory(sdkRoot) {
-            let name = url.lastPathComponent
-            let ours = name.hasPrefix("\(sdkName)-") || name.hasPrefix(".staging-\(sdkName)-")
-            if ours && !keep.contains(name) { try fileSystem.removeItem(url) }
-        }
-    }
 }

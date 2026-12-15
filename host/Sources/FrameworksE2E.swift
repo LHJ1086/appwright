@@ -65,7 +65,7 @@ final class FrameworksE2EScenario: ScriptedScenario {
     func drive(_ model: ProjectEditorModel, showStatus: @escaping () -> Void) async {}
 
     private func run() async {
-        let moduleCache = BuildPaths.live().caches.appendingPathComponent("ModuleCache-\(BuildPaths.target.rawValue)")
+        let moduleCache = BuildPaths.live().moduleCache(for: BuildPaths.target)
         try? FileManager.default.removeItem(at: moduleCache)
         var cases: [Case] = []
         var cold: Int?

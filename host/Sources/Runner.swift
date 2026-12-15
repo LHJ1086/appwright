@@ -83,6 +83,11 @@ struct Runner: Sendable {
     let caches: URL
     let sdks: SDKLocator
 
+    /// Where this target's module cache lives for the SDK a build would use now.
+    func moduleCache(for target: RunConfig.Target) -> URL {
+        ModuleCachePath.url(caches: caches, target: target.rawValue, sdks: sdks, sdkName: target.platform.sdkName)
+    }
+
     static func live() -> Runner {
         let fm = FileManager.default
         let resources = Bundle.main.resourceURL!
@@ -90,7 +95,8 @@ struct Runner: Sendable {
                       frameworks: Bundle.main.privateFrameworksURL!,
                       documents: fm.urls(for: .documentDirectory, in: .userDomainMask)[0],
                       caches: fm.urls(for: .cachesDirectory, in: .userDomainMask)[0],
-                      sdks: SDKLocator(sdkRoot: SDKLocator.defaultRoot(fileManager: fm), bundleResources: resources))
+                      sdks: SDKLocator(sdkRoot: SDKLocator.defaultRoot(fileManager: fm), bundleResources: resources,
+                                       catalog: AppCatalog.shared))
     }
 
     /// Fixed per sample+target so every path lld/the frontend embed is identical across runs;
@@ -130,7 +136,7 @@ struct Runner: Sendable {
         let logURL = dir.appendingPathComponent("log.txt")
         fm.createFile(atPath: logURL.path, contents: nil)
 
-        let moduleCache = caches.appendingPathComponent("ModuleCache-\(config.target.rawValue)")
+        let moduleCache = moduleCache(for: config.target)
         if config.cache == .cold { try? fm.removeItem(at: moduleCache) }
         try? fm.createDirectory(at: moduleCache, withIntermediateDirectories: true)
 

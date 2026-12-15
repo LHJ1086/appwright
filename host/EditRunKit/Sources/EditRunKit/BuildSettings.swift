@@ -37,27 +37,35 @@ public struct BuildSettings: Codable, Equatable, Sendable {
     public var optimization: Optimization
     /// Active compilation conditions (`-D NAME`), names only.
     public var customFlags: [String]
+    /// The iOS SDK version the project builds against, snapshotted from the global default when it was made.
+    public var sdkVersion: String
+
+    /// The only SDK there was before projects chose one, so what a manifest without the key means.
+    public static let legacySDKVersion = "27.2"
 
     public static let `default` = BuildSettings()
     public static let maxFlagCount = 32
     public static let maxFlagLength = 64
 
     public init(swiftMode: SwiftLanguageMode = .five, strictConcurrency: StrictConcurrency = .minimal,
-                optimization: Optimization = .debug, customFlags: [String] = []) {
+                optimization: Optimization = .debug, customFlags: [String] = [],
+                sdkVersion: String = BuildSettings.legacySDKVersion) {
         self.swiftMode = swiftMode
         self.strictConcurrency = strictConcurrency
         self.optimization = optimization
         self.customFlags = customFlags
+        self.sdkVersion = sdkVersion
     }
 
-    private enum CodingKeys: String, CodingKey { case swiftMode, strictConcurrency, optimization, customFlags }
+    private enum CodingKeys: String, CodingKey { case swiftMode, strictConcurrency, optimization, customFlags, sdkVersion }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.init(swiftMode: try c.decodeIfPresent(SwiftLanguageMode.self, forKey: .swiftMode) ?? .five,
                   strictConcurrency: try c.decodeIfPresent(StrictConcurrency.self, forKey: .strictConcurrency) ?? .minimal,
                   optimization: try c.decodeIfPresent(Optimization.self, forKey: .optimization) ?? .debug,
-                  customFlags: try c.decodeIfPresent([String].self, forKey: .customFlags) ?? [])
+                  customFlags: try c.decodeIfPresent([String].self, forKey: .customFlags) ?? [],
+                  sdkVersion: try c.decodeIfPresent(String.self, forKey: .sdkVersion) ?? Self.legacySDKVersion)
     }
 
     /// What the compiler is told: Swift 6 always checks concurrency completely.
@@ -71,7 +79,15 @@ public struct BuildSettings: Codable, Equatable, Sendable {
                      "\(effectiveConcurrency.rawValue) strict concurrency",
                      optimization == .release ? "release optimization (-O)" : "debug optimization (-Onone)"]
         parts.append(customFlags.isEmpty ? "no custom flags" : "custom flags \(customFlags.joined(separator: ", "))")
+        parts.append("iOS \(sdkVersion) SDK")
         return parts.joined(separator: ", ")
+    }
+
+    /// A copy building against another SDK version.
+    public func withSDKVersion(_ version: String) -> BuildSettings {
+        var copy = self
+        copy.sdkVersion = version
+        return copy
     }
 
     /// `[A-Za-z_][A-Za-z0-9_]*`, ASCII only.

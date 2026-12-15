@@ -72,7 +72,8 @@ extension EditorEnvironment {
         if arguments.contains(PackageBuildCheck.flag) { PackageBuildCheck.start(documents: documents) }
         #endif
         let model = ProjectBuildModel.live(launcher: launcher)
-        let store = ProjectStore(root: model.projectsRoot, didChangeProjects: AppShortcutsRefresh.update)
+        let store = ProjectStore(root: model.projectsRoot, didChangeProjects: AppShortcutsRefresh.update,
+                                defaultSDKVersion: AppCatalog.defaultSDKVersion)
         let agentSettings = AgentSettings.live()
         let agent = AgentKit.live(model: model, documents: documents,
                                   background: .live(router: router))
@@ -85,6 +86,10 @@ extension EditorEnvironment {
         if let welcome = WelcomeDemoScenario.fromLaunchArguments(arguments) {
             return EditorEnvironment(router: router, runLinks: runLinks, store: store, builder: model, session: session, documents: documents,
                                      scenario: welcome, agentSettings: welcome.settings, agent: agent)
+        }
+        if let whatsNew = WhatsNewDemoScenario.fromLaunchArguments(arguments) {
+            return EditorEnvironment(router: router, runLinks: runLinks, store: store, builder: model, session: session, documents: documents,
+                                     scenario: whatsNew, agentSettings: whatsNew.settings, agent: agent)
         }
         if let settingsDemo = SettingsDemoScenario.fromLaunchArguments(arguments) {
             return EditorEnvironment(router: router, runLinks: runLinks, store: store, builder: model, session: session, documents: documents,

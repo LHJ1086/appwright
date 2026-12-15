@@ -9,15 +9,20 @@ struct AppRootView: View {
     @State private var path: [EditorRoute] = []
     @State private var spikeOwner = BackgroundSpikeOwner()
     @State private var welcome: WelcomeFlow
+    @State private var whatsNew: WhatsNewFlow
+    /// The entries the launch sheet shows; non-nil while it is up.
+    @State private var whatsNewSheet: WhatsNewPresentation?
     /// Whether launch may offer the iOS SDK sheet: false when a screenshot scene states the SDK model itself.
     private let offersSDKSetup: Bool
     @Environment(RuntimeServices.self) private var runtime
-    @Environment(SDKSetupModel.self) private var sdkSetup
+    @Environment(SDKLibrary.self) private var sdkSetup
 
     init(env: EditorEnvironment, offersSDKSetup: Bool = true) {
         _env = State(initialValue: env)
         self.offersSDKSetup = offersSDKSetup
-        _welcome = State(initialValue: WelcomeFlow(storage: Self.welcomeStorage(env.scenario)))
+        let whatsNew = WhatsNewFlow(currentBuild: AppBuild.current, storage: Self.welcomeStorage(env.scenario))
+        _whatsNew = State(initialValue: whatsNew)
+        _welcome = State(initialValue: WelcomeFlow(storage: Self.welcomeStorage(env.scenario), onFinish: { whatsNew.markSeen() }))
         _tab = State(initialValue: RootTab.initial(scenarioIsActive: env.scenario != nil,
                                                    scenarioTab: env.scenario?.initialTab))
     }
@@ -40,6 +45,10 @@ struct AppRootView: View {
         .sheet(isPresented: Binding(get: { welcome.isPresented }, set: { if !$0 { welcome.finish() } })) {
             WelcomeSheet(flow: welcome, settings: env.agentSettings)
         }
+        .sheet(item: $whatsNewSheet, onDismiss: whatsNewDismissed) { presentation in
+            WhatsNewSheet(entries: presentation.entries) { whatsNewSheet = nil }
+        }
+        .environment(\.whatsNewEntries, env.scenario?.whatsNewDemo?.entries ?? WhatsNew.entries)
         .animation(.default, value: env.runLinks.notice)
         .task(id: env.runLinks.notice) { await clearRunLinkNoticeLater() }
         .guestPresentation(runtime.launcher, store: env.store, builder: env.builder)
@@ -72,6 +81,13 @@ struct AppRootView: View {
     /// At launch: the welcome flow on a fresh install, otherwise the iOS SDK sheet when the SDK is missing or out of
     /// date. Scripted scenarios never see the welcome flow unless they ask for it.
     private func offerLaunchSheets() {
+        #if DEBUG
+        WhatsNew.assertSymbolsExist()
+        #endif
+        if let demo = env.scenario?.whatsNewDemo {
+            if demo.opensSheet { whatsNewSheet = WhatsNewPresentation(entries: demo.entries) }
+            return
+        }
         if let path = env.scenario?.welcomePath {
             welcome.presentIfFirstRun(hasProjects: false, hasAgentKey: false)
             welcome.path = path
@@ -81,13 +97,33 @@ struct AppRootView: View {
            welcome.presentIfFirstRun(hasProjects: !env.store.list().projects.isEmpty, hasAgentKey: env.agentSettings.hasAnyAgentKey) {
             return
         }
+        // The SDK sheet waits for What's New to go away, so two sheets never compete.
+        if offerWhatsNew() { return }
         if offersSDKSetup { sdkSetup.offerSetupIfNeeded() }
+    }
+
+    /// The What's New sheet for the entries this build adds, or just marks the build seen when it has none (a hotfix).
+    /// Never alongside the welcome flow; scripted scenarios never see it unless they ask for it.
+    /// Returns whether the sheet is showing.
+    private func offerWhatsNew() -> Bool {
+        guard env.scenario == nil, !welcome.isPresented else { return false }
+        let pending = whatsNew.pending()
+        guard !pending.isEmpty else { whatsNew.markSeen(); return false }
+        whatsNewSheet = WhatsNewPresentation(entries: pending)
+        return true
+    }
+
+    /// Continue or a swipe: the build counts as seen, then the iOS SDK offer that waited behind the sheet.
+    private func whatsNewDismissed() {
+        whatsNew.markSeen()
+        if env.scenario == nil, offersSDKSetup { sdkSetup.offerSetupIfNeeded() }
     }
 
     /// The app's defaults; a wiped private domain for a scene that shows the flow, so screenshots never set the real flag.
     private static func welcomeStorage(_ scenario: (any ScriptedScenario)?) -> UserDefaults {
         #if DEBUG
         if scenario?.welcomePath != nil { return WelcomeDemoScenario.flagStorage() }
+        if scenario?.whatsNewDemo != nil { return WelcomeDemoScenario.flagStorage() }
         #endif
         return .standard
     }

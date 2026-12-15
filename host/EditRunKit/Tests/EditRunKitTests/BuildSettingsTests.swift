@@ -18,6 +18,30 @@ private let legacyManifest = """
         #expect(project.build.customFlags.isEmpty)
     }
 
+    @Test func aManifestWithoutAnSDKVersionDecodesAsTheOnlySDKThereWas() throws {
+        let legacy = try JSONDecoder().decode(Project.self, from: Data(legacyManifest.utf8))
+        #expect(legacy.build.sdkVersion == "27.2")
+        #expect(BuildSettings.default.sdkVersion == BuildSettings.legacySDKVersion)
+        let noBuildKey = try JSONDecoder().decode(BuildSettings.self, from: Data(#"{"swiftMode":6}"#.utf8))
+        #expect(noBuildKey.sdkVersion == "27.2")
+    }
+
+    @Test func theSDKVersionRoundTripsAndIsNamedInTheSummary() throws {
+        let settings = BuildSettings.default.withSDKVersion("27.3")
+        let back = try JSONDecoder().decode(BuildSettings.self, from: JSONEncoder().encode(settings))
+        #expect(back.sdkVersion == "27.3")
+        #expect(settings.summary.contains("iOS 27.3 SDK"))
+        #expect(BuildSettings.default.summary.contains("iOS 27.2 SDK"))
+    }
+
+    @Test func withSDKVersionLeavesTheOriginalAloneAndTheOtherSettingsIntact() {
+        let original = BuildSettings(swiftMode: .six, optimization: .release, customFlags: ["A"])
+        let changed = original.withSDKVersion("27.3")
+        #expect(original.sdkVersion == "27.2")
+        #expect(changed.sdkVersion == "27.3")
+        #expect(changed.swiftMode == .six && changed.optimization == .release && changed.customFlags == ["A"])
+    }
+
     @Test func partialBuildObjectFillsInMissingKeys() throws {
         let json = #"{"swiftMode":6,"customFlags":["A"]}"#
         let s = try JSONDecoder().decode(BuildSettings.self, from: Data(json.utf8))

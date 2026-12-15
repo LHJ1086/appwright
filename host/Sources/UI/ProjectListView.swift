@@ -70,6 +70,8 @@ protocol ScriptedScenario {
     var opensAddAPIKey: Bool { get }
     /// Import screenshot scenes: a scripted GitHub fetch and what to open.
     var importDemo: ImportDemo? { get }
+    /// What's New screenshot scenes: the entries to show, and whether the launch sheet opens (screenshot scenes only).
+    var whatsNewDemo: (entries: [WhatsNew.Entry], opensSheet: Bool)? { get }
 }
 
 extension ScriptedScenario {
@@ -105,6 +107,7 @@ extension ScriptedScenario {
     var welcomePath: [WelcomeDestination]? { nil }
     var opensAddAPIKey: Bool { false }
     var importDemo: ImportDemo? { nil }
+    var whatsNewDemo: (entries: [WhatsNew.Entry], opensSheet: Bool)? { nil }
 }
 
 /// Dependencies shared by every editor screen. Built once by `EditorRootView`.
@@ -135,10 +138,11 @@ struct EditorEnvironment {
     let importModel: ProjectImportModel
 
     /// "27.2 (this iPhone)": the minimum iOS builds target now, and why.
-    @MainActor var minimumOSLabel: String {
+    @MainActor func minimumOSLabel(projectSDK: String) -> String {
         if let override = scenario?.minimumOSLabelOverride { return override }
         return BuildPaths.live().toolchain.resolveTarget(platform: BuildPaths.target.platform,
-                                                         deviceOS: ProcessInfo.processInfo.operatingSystemVersion).label
+                                                         deviceOS: ProcessInfo.processInfo.operatingSystemVersion,
+                                                         projectSDK: projectSDK).label
     }
 
     /// Whether the ⋯ menu offers Packages: where the agent can add them, and in the screenshot scenes.
@@ -189,7 +193,7 @@ struct EditorEnvironment {
             return try await importer.resolvePackages(staged, source: packages.source, store: packages.store)
         }
         return ProjectImportModel(importer: importer, fetchGitHub: fetchGitHub, resolvePackages: resolve,
-                                  isAgentBusy: isBusy)
+                                  isAgentBusy: isBusy, defaultSDKVersion: AppCatalog.defaultSDKVersion)
     }
 }
 

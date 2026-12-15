@@ -37,7 +37,7 @@ struct ProjectImportPresentation: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .fileImporter(isPresented: binding(.zip), allowedContentTypes: [.zip]) { model.importZip($0) }
+            .copyingFileImporter(isPresented: binding(.zip), allowedContentTypes: [.zip]) { model.importZip($0) }
             .sheet(isPresented: binding(.gitHub), onDismiss: sheetDidClose) {
                 GitHubImportSheet(model: model, hasToken: hasToken, initialText: gitHubSeed)
                     .onAppear { isSheetVisible = true }

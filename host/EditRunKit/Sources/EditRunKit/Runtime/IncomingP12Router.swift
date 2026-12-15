@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import os
 
 /// A .p12 that arrived from outside the app (Files, a share sheet's "Open in", a signer), held only while its
 /// password is asked for.
@@ -22,6 +23,8 @@ public final class IncomingP12Router {
     public private(set) var notice: String?
 
     /// Counts opens; only the latest one may publish, so a slow (iCloud) read can't replace a newer file.
+    private static let log = Logger(subsystem: "studio.blackpaw.appwright", category: "p12-import")
+
     @ObservationIgnored private var latestOpen = 0
     @ObservationIgnored private let ownedFolders: [URL]
     @ObservationIgnored private let read: Read
@@ -35,9 +38,7 @@ public final class IncomingP12Router {
     }
 
     /// The folders iOS copies incoming documents into.
-    public static var systemOwnedFolders: [URL] {
-        [URL.documentsDirectory.appending(path: "Inbox", directoryHint: .isDirectory), URL.temporaryDirectory]
-    }
+    public static var systemOwnedFolders: [URL] { PickedCopy.systemOwnedFolders }
 
     public static func claims(_ url: URL) -> Bool {
         url.isFileURL && ["p12", "pfx"].contains(url.pathExtension.lowercased())
@@ -51,7 +52,9 @@ public final class IncomingP12Router {
         return true
     }
 
-    func receive(_ url: URL) async {
+    /// Opens a file the user chose in the app's own picker, which also accepts mislabelled files, so unlike
+    /// `handle` it does not check the extension.
+    public func receive(_ url: URL) async {
         latestOpen += 1
         let open = latestOpen
         notice = nil
@@ -69,9 +72,10 @@ public final class IncomingP12Router {
         case .failure(let rejection as CertificateImportRejection):
             incoming = nil
             notice = rejection.localizedDescription
-        case .failure:
+        case .failure(let failure):
             incoming = nil
-            notice = "Couldn't read that file."
+            Self.log.error("p12 read failed for \(url.lastPathComponent, privacy: .public): \(String(describing: failure), privacy: .public)")
+            notice = "Couldn't read that file: \(failure.localizedDescription)"
         }
     }
 
@@ -87,8 +91,6 @@ public final class IncomingP12Router {
     public func dismissNotice() { notice = nil }
 
     private func removeIfOwnedCopy(_ url: URL) {
-        let path = url.resolvingSymlinksInPath().standardizedFileURL.path
-        let isOwned = ownedFolders.contains { path.hasPrefix($0.resolvingSymlinksInPath().standardizedFileURL.path + "/") }
-        if isOwned { remove(url) }
+        PickedCopy.discard(url, ownedFolders: ownedFolders, remove: remove)
     }
 }

@@ -59,7 +59,7 @@ extension ImportMapper {
 
         let name = projectName(tree, context: context)
         let plan = ImportPlan(shape: .bestEffort, name: name, displayName: name, bundleID: nil, icon: nil, template: .blank,
-                              build: .default, allowedDomains: [], origin: context.origin, sources: sources,
+                              build: BuildSettings.default.withSDKVersion(context.defaultSDKVersion), allowedDomains: [], origin: context.origin, sources: sources,
                               assets: assets.files, assetOrder: assets.files.map(\.name), packagesResolved: nil, notes: nil,
                               packages: packages.requests, tests: tests)
         return ImportMapping(plan: plan, report: report)

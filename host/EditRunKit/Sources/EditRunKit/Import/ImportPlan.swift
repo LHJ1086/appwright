@@ -8,8 +8,12 @@ public struct ImportContext: Sendable {
     public var fallbackName: String
     public var origin: ProjectOrigin?
     public var limits: ImportMapper.Limits
+    /// The SDK a project without a usable one gets: the global default.
+    public var defaultSDKVersion: String
 
-    public init(name: String? = nil, fallbackName: String, origin: ProjectOrigin? = nil, limits: ImportMapper.Limits = .standard) {
+    public init(name: String? = nil, fallbackName: String, origin: ProjectOrigin? = nil, limits: ImportMapper.Limits = .standard,
+                defaultSDKVersion: String = BuildSettings.legacySDKVersion) {
+        self.defaultSDKVersion = defaultSDKVersion
         self.name = name
         self.fallbackName = fallbackName
         self.origin = origin

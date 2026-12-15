@@ -15,8 +15,6 @@ public struct SDKProblem: Equatable, Sendable {
     public let message: String
     public let action: Action
 
-    private static var version: String { SDKCatalog.iphoneos.sdkVersion }
-
     public static func download(_ error: SDKDownloadError) -> SDKProblem {
         switch error {
         case .sessionExpired:
@@ -54,7 +52,7 @@ public struct SDKProblem: Equatable, Sendable {
         }
     }
 
-    public static func importing(_ error: SDKImportError) -> SDKProblem {
+    public static func importing(_ error: SDKImportError, version: String) -> SDKProblem {
         switch error {
         case .notASliceZip:
             SDKProblem(title: "Can't read this file", message: "Choose the SDK zip you made on your Mac.", action: .chooseFile)
@@ -68,6 +66,8 @@ public struct SDKProblem: Equatable, Sendable {
             SDKProblem(title: "Not enough storage",
                        message: "Importing needs \(megabytes(needed)) free, and this iPhone has \(megabytes(available)). Free up some space and try again.",
                        action: .chooseFile)
+        case let .unsupportedVersion(declared):
+            SDKProblem(title: "Can't use this SDK", message: "This version of Appwright can't use the iOS \(declared) SDK.", action: .chooseFile)
         case .indexUnavailable:
             SDKProblem(title: "Can't prepare the import", message: "Appwright couldn't read its list of SDK files. Update Appwright, then try again.",
                        action: .none)

@@ -13,10 +13,14 @@ public struct ProjectStore {
     /// Called after a project is created, renamed, re-iconed or deleted, so what mirrors the project list (the
     /// Shortcuts and Spotlight app parameters) can refresh without the store knowing about it.
     private let didChangeProjects: @Sendable () -> Void
+    /// The global default SDK, read when a project is created so the project keeps it from then on.
+    private let defaultSDKVersion: @Sendable () -> String
 
     public init(root: URL, makeUUID: @escaping () -> UUID = UUID.init, now: @escaping () -> Date = Date.init,
-                didChangeProjects: @escaping @Sendable () -> Void = {}) {
+                didChangeProjects: @escaping @Sendable () -> Void = {},
+                defaultSDKVersion: @escaping @Sendable () -> String = { BuildSettings.legacySDKVersion }) {
         self.didChangeProjects = didChangeProjects
+        self.defaultSDKVersion = defaultSDKVersion
         self.root = root
         self.makeUUID = makeUUID
         self.now = now
@@ -31,7 +35,8 @@ public struct ProjectStore {
         let project = Project(id: id, name: trimmed, displayName: trimmed,
                               bundleID: Self.bundleID(for: id),
                               fileOrder: template.files.map(\.name),
-                              nameIsAutomatic: isAutomaticName, template: template)
+                              nameIsAutomatic: isAutomaticName, template: template,
+                              build: BuildSettings.default.withSDKVersion(defaultSDKVersion()))
         let dir = directory(id)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         for file in template.files {
@@ -40,6 +45,11 @@ public struct ProjectStore {
         try saveManifest(project)
         didChangeProjects()
         return project
+    }
+
+    /// The listed projects that build against this SDK version.
+    public func projects(usingSDK version: String) -> [Project] {
+        list().projects.filter { $0.build.sdkVersion == version }
     }
 
     /// The bundle ID a project with this id gets: the prefix and the id's first 8 hex digits.

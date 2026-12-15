@@ -40,6 +40,19 @@ import Testing
         #expect(index.entries.first { $0.path.hasSuffix("Big.tbd") }?.transform == .tbdArm64)
     }
 
+    /// The Testing component index (`make_fixture.py --component testing`) is an ordinary format-1 index
+    /// rooted at the platform's Developer dir; the existing validator accepts it and its pin check applies.
+    @Test func loadsTheTestingComponentIndexThroughTheSameLoader() async throws {
+        let pin = SDKCatalog.Pin(sdkName: "iphoneos", sdkVersion: "99.0", indexSHA256: try SDKFixture.testingIndexSHA256(),
+                                 resourceName: "sample-testing-index")
+        let loader = SDKIndexLoader(bundled: Source(data: try SDKFixture.testingIndexBytes()), remote: nil, pin: pin)
+        let index = try await loader.load()
+        #expect(index.sdkPrefix.hasSuffix("/iPhoneOS.platform/Developer"))
+        #expect(index.files.count == index.totals.files)
+        #expect(index.files.contains { $0.path.hasSuffix("Testing.framework/Testing") })
+        #expect(index.files.contains { $0.src != nil })
+    }
+
     @Test func rejectsHashMismatch() async throws {
         let loader = SDKIndexLoader(bundled: Source(data: try SDKFixture.indexBytes()), remote: nil,
                                     pin: pin(String(repeating: "0", count: 64)))
@@ -120,18 +133,16 @@ import Testing
         #expect(runs.flatMap(\.files).map(\.path).sorted() == index.files.map(\.path).sorted())
     }
 
-    @Test func theCommitted272IndexMatchesItsPinAndValidates() async throws {
+    /// Whatever version is pinned: its committed index hashes to the pin and validates. Version-specific
+    /// counts live in scripts/sdk-index/test_regression_272.py, so a version bump edits no Swift test.
+    @Test func theCommittedIndexMatchesItsPinAndValidates() async throws {
         let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../../..").standardized
-        let url = repo.appendingPathComponent("scripts/sdk-index/iphoneos-27.2.json")
-        let index = try await SDKIndexLoader(bundled: FileIndexSource(url: url), remote: nil, pin: SDKCatalog.iphoneos).load()
-        #expect(index.totals.files == 3255)
-        #expect(index.runs.count == 61)
-    }
-
-    @Test func pinsThe272Index() throws {
-        let pin = try #require(SDKCatalog.pin(for: "iphoneos"))
-        #expect(pin.sdkVersion == "27.2")
-        #expect(pin.indexSHA256.count == 64)
-        #expect(SDKCatalog.remoteIndexURL == nil)
+        for pin in SDKCatalog.iphoneos {
+            let url = repo.appendingPathComponent("scripts/sdk-index/\(pin.resourceName).json")
+            let index = try await SDKIndexLoader(bundled: FileIndexSource(url: url), remote: nil, pin: pin).load()
+            #expect(index.sdkVersion == pin.sdkVersion)
+            #expect(index.files.count == index.totals.files)
+            #expect(!index.files.isEmpty && !index.runs.isEmpty)
+        }
     }
 }

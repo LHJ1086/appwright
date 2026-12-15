@@ -11,7 +11,10 @@ enum SettingsDestination: Hashable {
     /// The GitHub token for importing private repos; offered where the app has a real environment.
     case gitHub
     case iosSDK
+    /// One SDK version's screen, pushed from the list.
+    case iosSDKVersion(String)
     case acknowledgements
+    case whatsNew
     case developer
     case buildStatus
 }
@@ -69,7 +72,9 @@ struct SettingsStack: View {
         case .gitHub:
             if let developer { KeyScreen(spec: .gitHub, backing: GitHubTokenBacking(developer.gitHubToken)) }
         case .iosSDK: IOSSDKView()
+        case .iosSDKVersion(let version): SDKVersionView(version: version)
         case .acknowledgements: AcknowledgementsView()
+        case .whatsNew: WhatsNewHistoryView()
         case .developer:
             if let developer { DeveloperView(env: developer) }
         case .buildStatus:

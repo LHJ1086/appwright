@@ -20,6 +20,10 @@ public enum CertificateImportRejection: Error, Equatable, Sendable, LocalizedErr
     case decode(CertificateCallbackError)
     /// LiveContainer's signer couldn't open the p12 with the password.
     case openP12
+    /// The p12 was readable but its password is wrong.
+    case wrongPassword
+    /// The signing framework (ZSign) didn't load, so the p12 couldn't be checked at all.
+    case signerUnavailable
     /// A chosen file isn't a PKCS#12 container at all.
     case notP12
     /// A chosen file is larger than any certificate export.
@@ -33,6 +37,8 @@ public enum CertificateImportRejection: Error, Equatable, Sendable, LocalizedErr
         switch self {
         case .decode: "decode"
         case .openP12: "open p12"
+        case .wrongPassword: "password"
+        case .signerUnavailable: "signer unavailable"
         case .notP12: "not p12"
         case .fileTooLarge: "file size"
         case .teamId: "team ID"
@@ -44,6 +50,8 @@ public enum CertificateImportRejection: Error, Equatable, Sendable, LocalizedErr
         let detail = switch self {
         case .decode(let error): error.errorDescription ?? "The callback couldn't be read."
         case .openP12: "Wrong password, or the file is damaged."
+        case .wrongPassword: "That password is wrong."
+        case .signerUnavailable: "Signing support couldn't load, so the certificate can't be checked. Reinstall Appwright and try again."
         case .notP12: "That file isn't a .p12 certificate."
         case .fileTooLarge: "That file is too large to be a signing certificate."
         case .teamId: "The certificate has no team ID, so it can't sign apps."

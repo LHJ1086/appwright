@@ -30,8 +30,13 @@ struct AttachmentSourceMenu<Label: View>: View {
         }
         .photosPicker(isPresented: $isShowingPhotos, selection: $photoItems, maxSelectionCount: max(maxSelection, 1),
                       matching: .images)
-        .fileImporter(isPresented: $isShowingFiles, allowedContentTypes: [.data], allowsMultipleSelection: true) { result in
-            if case .success(let urls) = result { Task { await onFiles(urls) } }
+        .copyingFileImporter(isPresented: $isShowingFiles, allowedContentTypes: [.data], allowsMultipleSelection: true) { result in
+            guard case .success(let urls) = result else { return }
+            Task {
+                await onFiles(urls)
+                // The picker's copies are staged (copied again) by now; don't leave a second one in tmp.
+                urls.forEach { PickedCopy.discard($0) }
+            }
         }
         .onChange(of: photoItems) { _, items in
             guard !items.isEmpty else { return }

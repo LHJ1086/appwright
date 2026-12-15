@@ -53,6 +53,12 @@ struct SettingsDemoScenario: ScriptedScenario {
         case sdkInstalled = "sdk-installed"
         case sdkInstalledRow = "sdk-installed-row"
         case sdkMissingRow = "sdk-missing-row"
+        /// The list of versions (fake pins): one installed and the default, one not installed, one downloading.
+        case sdkList = "sdk-list"
+        /// An installed SDK that isn't the default and is used by projects, with the delete confirmation open.
+        case sdkDeleteUsed = "sdk-delete-used"
+        /// The default SDK, which can't be deleted while another is installed.
+        case sdkDeleteDefault = "sdk-delete-default"
 
         /// No keys, no server: a fresh install.
         var isEmpty: Bool {
@@ -83,23 +89,45 @@ struct SettingsDemoScenario: ScriptedScenario {
             case .acknowledgements: [.acknowledgements]
             case .sdkMissing: []
             case .sdkInstalledRow, .sdkMissingRow: [.signingRuntime]
+            case .sdkList: [.signingRuntime, .iosSDK]
+            case .sdkDeleteUsed: [.signingRuntime, .iosSDK, .iosSDKVersion("27.1")]
+            case .sdkDeleteDefault: [.signingRuntime, .iosSDK, .iosSDKVersion("27.2")]
             case .sdkOutdated, .sdkDownloading, .sdkPaused, .sdkErrorSession, .sdkErrorStorage, .sdkErrorImport, .sdkInstalled:
-                [.signingRuntime, .iosSDK]
+                [.signingRuntime, .iosSDK, .iosSDKVersion(Self.realVersion)]
             }
         }
 
-        /// What the iOS SDK model shows in this scene; nil for the scenes that aren't about it.
-        var sdkPhase: SDKSetupModel.Phase? {
+        /// The real catalog's version, which the single-SDK scenes show.
+        static let realVersion = "27.2"
+        private static let installed = SDKSetupModel.Phase.installed(version: "27.2", bytes: 83_102_740)
+
+        /// The versions the scene's fake catalog lists, newest first.
+        var versions: [String] {
             switch self {
-            case .sdkMissing, .sdkMissingRow: .missing
-            case .sdkOutdated: .outdated(version: "27.1")
-            case .sdkDownloading: .downloading(completed: 131_000_000, total: 308_694_968, isPaused: false)
-            case .sdkPaused: .downloading(completed: 212_000_000, total: 308_694_968, isPaused: true)
-            case .sdkErrorSession: .failed(.download(.sessionExpired))
-            case .sdkErrorStorage: .failed(.download(.insufficientStorage(needed: 463_042_452, available: 118_400_000)))
-            case .sdkErrorImport: .failed(.importing(.checksumMismatch("System/Library/Frameworks/UIKit.framework/UIKit.tbd")))
-            case .sdkInstalled, .sdkInstalledRow: .installed(version: SDKCatalog.iphoneos.sdkVersion, bytes: 83_102_740)
-            default: nil
+            case .sdkList, .sdkDeleteUsed, .sdkDeleteDefault: ["27.3", "27.2", "27.1"]
+            case .sdkMissing: ["27.3", "27.2"]
+            default: [Self.realVersion]
+            }
+        }
+
+        /// What each version's model shows in this scene; empty for the scenes that aren't about the SDK.
+        var sdkPhases: [String: SDKSetupModel.Phase] {
+            let focus = Self.realVersion
+            switch self {
+            case .sdkMissing, .sdkMissingRow: return ["27.3": .missing, "27.2": .missing]
+            case .sdkOutdated: return [focus: .outdated(version: "27.1")]
+            case .sdkDownloading: return [focus: .downloading(completed: 131_000_000, total: 308_694_968, isPaused: false)]
+            case .sdkPaused: return [focus: .downloading(completed: 212_000_000, total: 308_694_968, isPaused: true)]
+            case .sdkErrorSession: return [focus: .failed(.download(.sessionExpired))]
+            case .sdkErrorStorage: return [focus: .failed(.download(.insufficientStorage(needed: 463_042_452, available: 118_400_000)))]
+            case .sdkErrorImport: return [focus: .failed(.importing(.checksumMismatch("System/Library/Frameworks/UIKit.framework/UIKit.tbd"), version: focus))]
+            case .sdkInstalled, .sdkInstalledRow: return [focus: Self.installed]
+            case .sdkList:
+                return ["27.3": .missing, "27.2": Self.installed,
+                        "27.1": .downloading(completed: 131_000_000, total: 308_694_968, isPaused: false)]
+            case .sdkDeleteUsed, .sdkDeleteDefault:
+                return ["27.3": .missing, "27.2": Self.installed, "27.1": .installed(version: "27.1", bytes: 81_400_000)]
+            default: return [:]
             }
         }
     }
@@ -143,21 +171,43 @@ struct SettingsDemoScenario: ScriptedScenario {
 
     func drive(_ model: ProjectEditorModel, showStatus: @escaping () -> Void) async {}
 
-    /// The iOS SDK model for an SDK scene, in memory: nothing is downloaded or read from disk.
-    /// `-sdk-missing` alongside another demo (the editor) shows that screen without the SDK.
-    static func sdkSetup(_ args: [String]) -> SDKSetupModel? {
+    /// Where the SDK demo scenes' fake projects say each version is used.
+    static let demoUsers = ["27.1": ["Habit Tracker", "Recipe Box", "Tip Calculator"]]
+
+    /// The iOS SDK library for an SDK scene, in memory: nothing is downloaded or read from disk. Scenes list a fake
+    /// catalog (27.3 and 27.1 beside the real 27.2) so several versions show without the toolchain knowing them.
+    /// `-sdk-missing` alongside another demo (the editor) shows that screen without the SDK, and `-ui-demo
+    /// build-settings-sdk` gives Build Settings an installed 27.2 and an uninstalled 27.3.
+    static func sdkSetup(_ args: [String]) -> SDKLibrary? {
         let scene = fromLaunchArguments(args)?.scene
-        guard let phase = scene?.sdkPhase ?? (args.contains("-sdk-missing") ? .missing : nil) else { return nil }
+        let phases: [String: SDKSetupModel.Phase]
+        let versions: [String]
+        if let scene, !scene.sdkPhases.isEmpty {
+            (phases, versions) = (scene.sdkPhases, scene.versions)
+        } else if UIDemo.Scene.fromLaunchArguments(args) == .buildSettingsSDK {
+            (phases, versions) = (["27.3": .missing, "27.2": Scene.sdkInstalledRow.sdkPhases["27.2"]!], ["27.3", "27.2"])
+        } else if args.contains("-missing-sdk-project") {
+            // 27.3 isn't installed, 27.2 is (and is the default): the sheet offers the download and 27.2.
+            (phases, versions) = (["27.3": .missing, "27.2": Scene.sdkInstalledRow.sdkPhases["27.2"]!], ["27.3", "27.2"])
+        } else if args.contains("-sdk-missing") {
+            (phases, versions) = ([Scene.realVersion: .missing], [Scene.realVersion])
+        } else {
+            return nil
+        }
         let nowhere = FileManager.default.temporaryDirectory.appendingPathComponent("sdk-demo-\(UUID().uuidString)")
-        let pin = SDKCatalog.iphoneos
-        let loader = SDKIndexLoader(bundled: FileIndexSource(url: nowhere), remote: nil, pin: pin)
+        let pins = versions.map { SDKCatalog.Pin(sdkName: "iphoneos", sdkVersion: $0, indexSHA256: String(repeating: "0", count: 64),
+                                                 resourceName: "iphoneos-\($0)") }
+        let catalog = SDKCatalog.Catalog(pins: pins)
+        let loader = SDKIndexLoader(bundled: FileIndexSource(url: nowhere), remote: nil, pin: pins[0])
         let sizes = SDKSetupModel.Sizes(download: 308_694_968, installed: 83_102_740,
                                         xipURL: URL(string: "https://download.developer.apple.com/Developer_Tools/Xcode_27.2/Xcode_27.2.xip")!)
-        let model = SDKSetupModel(locator: SDKLocator(sdkRoot: nowhere, bundleResources: nowhere), buildPlatform: .device,
-                                  makeInstaller: { SDKInstaller.live(loader: loader, session: $0, sdkRoot: nowhere) },
-                                  loadSizes: { sizes }, phase: phase)
-        if scene == .sdkMissing { model.isPresentingSetup = true }
-        return model
+        let library = SDKLibrary(
+            catalog: catalog, locator: SDKLocator(sdkRoot: nowhere, bundleResources: nowhere, catalog: catalog), buildPlatform: .device,
+            defaults: SDKDefaults(storage: UserDefaults(suiteName: "sdk-demo-\(UUID().uuidString)")!, catalog: catalog),
+            makeInstaller: { _, session in SDKInstaller.live(loader: loader, session: session, sdkRoot: nowhere) },
+            loadSizes: { _ in sizes }, projectsUsing: { demoUsers[$0] ?? [] }, phases: phases)
+        if scene == .sdkMissing { library.isPresentingSetup = true }
+        return library
     }
 
     static func fromLaunchArguments(_ args: [String]) -> SettingsDemoScenario? {

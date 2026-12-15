@@ -22,7 +22,17 @@ codesign -f -s "${EXPANDED_CODE_SIGN_IDENTITY:--}" "$FW"/*.dylib
 rsync -a --delete --exclude 'libclang_rt.*' "$DIST/resource-dir/" "$DEST/ResourceDir/"
 cp "$DIST/resource-dir/libclang_rt.ios.a" "$DEST/ResourceDir/"
 mkdir -p "$DEST/SDKIndex"
-cp "$ROOT/scripts/sdk-index/iphoneos-27.2.json" "$DEST/SDKIndex/"
+# The pinned indexes (SDKCatalog.swift is the one place their names live).
+INDEX_NAMES="$(python3 -I "$ROOT/scripts/sdk-index/pins.py" resources)"  # fails the build on an unreadable pin
+rm -f "$DEST/SDKIndex/"*.json
+for name in $INDEX_NAMES; do
+  cp "$ROOT/scripts/sdk-index/$name.json" "$DEST/SDKIndex/"
+done
+# Debug builds also carry a fake second SDK (-fake-sdk-pin): the 27.2 index relabeled 27.1, so the real xip serves it.
+if [ "${CONFIGURATION:-}" = Debug ]; then
+  python3 -I "$ROOT/scripts/sdk-index/make_fake_pin.py" "$ROOT/scripts/sdk-index/iphoneos-27.2.json" \
+    "$DEST/SDKIndex/iphoneos-27.1-fake.json" 27.1
+fi
 if [ "${PLATFORM_NAME:-}" = iphonesimulator ] || [ "${BUNDLE_IPHONEOS_SDK:-0}" = 1 ]; then
   rsync -a --delete "$DIST/slice/iphoneos/" "$DEST/SDK/iphoneos/"
 else

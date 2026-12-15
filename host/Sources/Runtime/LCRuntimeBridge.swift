@@ -1,4 +1,5 @@
 import EditRunKit
+import Security
 import UIKit
 
 /// The embedded LiveContainer runtime (vendor/LiveContainer): ZSign signing in-process and the guest in our
@@ -13,8 +14,18 @@ final class LCRuntimeBridge: GuestRuntime {
     var requiresCertificate: Bool { true }
     var kind: GuestLaunchRecord.Runtime { .embedded }
 
-    nonisolated func teamId(for certificate: ImportedCertificate) -> String? {
-        LCUtils.getCertTeamId(withKeyData: certificate.p12, password: certificate.password)
+    /// `getCertTeamId` answers nil for every failure, so the cause is recovered here: ZSign's `ZSigner` class exists
+    /// only once LiveContainer's dlopen of ZSign.dylib succeeded; Security is asked about the password only after
+    /// the signer failed (it can't open SideStore's MAC-less exports, so it never decides success).
+    nonisolated func readSigner(_ certificate: ImportedCertificate) -> SignerRead {
+        if let teamId = LCUtils.getCertTeamId(withKeyData: certificate.p12, password: certificate.password) {
+            return .teamId(teamId)
+        }
+        guard NSClassFromString("ZSigner") != nil else { return .signerUnavailable }
+        var items: CFArray?
+        let status = SecPKCS12Import(certificate.p12 as CFData,
+                                     [kSecImportExportPassphrase as String: certificate.password] as CFDictionary, &items)
+        return status == errSecAuthFailed ? .wrongPassword : .unreadable
     }
 
     func sign(_ guest: InstalledGuest, force: Bool) async -> GuestSignOutcome {

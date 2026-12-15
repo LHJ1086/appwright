@@ -30,7 +30,7 @@ import Testing
     }
 
     private func locator() -> SDKLocator {
-        SDKLocator(sdkRoot: sdkRoot, bundleResources: bundle, pin: { [pin] in $0 == "iphoneos" ? pin : nil })
+        SDKLocator(sdkRoot: sdkRoot, bundleResources: bundle, catalog: SDKCatalog.Catalog(pins: [pin]))
     }
 
     @Test func endToEndFixtureInstallsVerifiedTree() async throws {
@@ -105,6 +105,73 @@ import Testing
         #expect(try FileManager.default.contentsOfDirectory(atPath: sdkRoot.path).isEmpty, "nothing left, trash included")
     }
 
+    /// The fixture SDK re-labelled as another version: its own index bytes, sha256 and pin.
+    private func secondVersion(_ version: String) throws -> (pin: SDKCatalog.Pin, indexBytes: Data) {
+        var doc = try #require(try JSONSerialization.jsonObject(with: SDKFixture.indexBytes()) as? [String: Any])
+        doc["sdkVersion"] = version
+        let bytes = try JSONSerialization.data(withJSONObject: doc, options: [.sortedKeys])
+        return (SDKCatalog.Pin(sdkName: "iphoneos", sdkVersion: version, indexSHA256: sha256Hex(bytes), resourceName: "iphoneos-\(version)"), bytes)
+    }
+
+    private func installer(for second: (pin: SDKCatalog.Pin, indexBytes: Data), building: Flag = Flag(false), freeSpace: Int = 1 << 40) -> SDKInstaller {
+        SDKInstaller(loader: SDKIndexLoader(bundled: Bytes(data: second.indexBytes), remote: nil, pin: second.pin),
+                     session: Session(), transport: FixtureTransport(data: xip), sdkRoot: sdkRoot,
+                     freeSpace: Space(bytes: freeSpace), config: SDKDownloadConfig(concurrency: 4, retry: RetryPolicy(delays: [])),
+                     toolchain: ToolchainGate(isBusy: { building.value },
+                                              runExclusive: { body in if building.value { return false }; body(); return true }))
+    }
+
+    private func bothVersionsLocator(_ second: SDKCatalog.Pin) -> SDKLocator {
+        SDKLocator(sdkRoot: sdkRoot, bundleResources: bundle, catalog: SDKCatalog.Catalog(pins: [pin, second]))
+    }
+
+    @Test func installingASecondVersionKeepsTheFirst() async throws {
+        let second = try secondVersion("99.1")
+        try await installer(FixtureTransport(data: xip)).start()
+        try await installer(for: second).start()
+
+        let names = try FileManager.default.contentsOfDirectory(atPath: sdkRoot.path).sorted()
+        #expect(names == ["iphoneos-99.0", "iphoneos-99.1"])
+        for name in names {
+            #expect(FileManager.default.fileExists(atPath: sdkRoot.appendingPathComponent(name).appendingPathComponent(StagingArea.manifestName).path))
+        }
+        #expect(bothVersionsLocator(second.pin).installedVersions(sdkName: "iphoneos") == ["99.1", "99.0"])
+    }
+
+    @Test func deletingOneVersionLeavesTheOther() async throws {
+        let second = try secondVersion("99.1")
+        let first = try installer(building: Flag(false))
+        try await first.start()
+        let other = installer(for: second)
+        try await other.start()
+
+        try await other.delete()
+
+        #expect(bothVersionsLocator(second.pin).installedVersions(sdkName: "iphoneos") == ["99.0"])
+        #expect(try FileManager.default.contentsOfDirectory(atPath: sdkRoot.path) == ["iphoneos-99.0"], "no trash left")
+    }
+
+    @Test func deletingWhileABuildRunsTouchesNeitherVersion() async throws {
+        let second = try secondVersion("99.1")
+        let building = Flag(false)
+        try await installer(building: building).start()
+        let other = installer(for: second, building: building)
+        try await other.start()
+
+        building.value = true
+        await #expect(throws: SDKDeleteError.buildInProgress) { try await other.delete() }
+
+        #expect(bothVersionsLocator(second.pin).installedVersions(sdkName: "iphoneos") == ["99.1", "99.0"])
+    }
+
+    @Test func theStorageCheckOfASecondDownloadCountsOnlyThatDownload() async throws {
+        let second = try secondVersion("99.1")
+        try await installer(FixtureTransport(data: xip)).start()
+        let download = FetchPlan.make(index: index, journal: InstallJournal()).reduce(0) { $0 + $1.byteCount }
+        try await installer(for: second, freeSpace: download * 3 / 2).start()  // exactly what one download needs
+        #expect(bothVersionsLocator(second.pin).installedVersions(sdkName: "iphoneos") == ["99.1", "99.0"])
+    }
+
     @Test func locatorReportsMissingThenInstalled() async throws {
         #expect(locator().status(for: "iphoneos") == .missing)
         #expect(throws: SDKLocatorError.notInstalled("iphoneos")) { try locator().sdkPath(for: "iphoneos") }
@@ -114,12 +181,12 @@ import Testing
         #expect(try locator().sdkPath(for: "iphoneos") == installed.path)
     }
 
-    @Test func locatorReportsAnOlderInstallAsOutdated() throws {
-        let old = sdkRoot.appendingPathComponent("iphoneos-98.0")
+    @Test func locatorReportsAnInstallThatNoLongerMatchesTheIndexAsOutdated() throws {
+        let old = sdkRoot.appendingPathComponent("iphoneos-99.0")
         try FileManager.default.createDirectory(at: old, withIntermediateDirectories: true)
-        let manifest = SDKManifest(sdkName: "iphoneos", sdkVersion: "98.0", indexSHA256: String(repeating: "b", count: 64), files: 1, installedBytes: 1)
+        let manifest = SDKManifest(sdkName: "iphoneos", sdkVersion: "99.0", indexSHA256: String(repeating: "b", count: 64), files: 1, installedBytes: 1)
         try JSONEncoder().encode(manifest).write(to: old.appendingPathComponent(StagingArea.manifestName))
-        #expect(locator().status(for: "iphoneos") == .outdated(version: "98.0"))
+        #expect(locator().status(for: "iphoneos") == .outdated(version: "99.0"))
     }
 
     @Test func locatorFallsBackToABundledDeviceSDKAndAlwaysUsesTheBundledSimulatorSDK() throws {
