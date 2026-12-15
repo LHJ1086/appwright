@@ -1,0 +1,32 @@
+name: Minimal macOS Swift bootstrap check
+
+on:
+  push:
+    branches: [iphone-ipa-ci]
+    paths: [.github/workflows/iphone-minimal-bootstrap.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  minimal-bootstrap:
+    if: ${{ !github.event.repository.private }}
+    runs-on: xcode-27
+    timeout-minutes: 45
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      JOBS_N: '2'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - run: scripts/check-minimal-swift-bootstrap.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: appwright-minimal-bootstrap-verification
+          path: |
+            work/ci/minimal-swift-bootstrap/diagnostics
+            work/ci/minimal-swift-bootstrap/compatibility-symbols
+          if-no-files-found: error
+          retention-days: 7
