@@ -1,0 +1,20 @@
+name: iPhone IPA with bootstrap from run 3
+
+on:
+  push:
+    branches: [iphone-ipa-ci]
+    paths: [.github/workflows/iphone-ipa-bootstrap-3.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  ipa:
+    if: ${{ !github.event.repository.private }}
+    uses: ./.github/workflows/iphone-ipa.yml
+    with:
+      version_tag: v1.0+53
+      legacy_bootstrap_run: '49473714127'
+      verify_minimal_bootstrap: true
