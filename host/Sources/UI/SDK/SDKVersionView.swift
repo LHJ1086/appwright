@@ -168,6 +168,7 @@ struct SDKVersionView: View {
             Text(isDefault ? "New projects use this SDK. It came from Apple and stays on this iPhone."
                            : "It came from Apple and stays on this iPhone.")
         }
+        if model.needsTesting { testingSection(model) }
         if !isDefault {
             Section {
                 Button { try? library.makeDefault(version) } label: { Label("Make default", systemImage: "checkmark.circle") }
@@ -176,6 +177,16 @@ struct SDKVersionView: View {
             }
         }
         if installed != nil { manageSection(model, isDefault: isDefault) }
+    }
+
+    /// An SDK installed before its Testing component existed gets it on its own, without fetching the SDK again.
+    private func testingSection(_ model: SDKSetupModel) -> some View {
+        let size = model.sizes.map(\.testingDownload).flatMap { $0 > 0 ? " It's a \(SDKSizes.text($0)) download from Apple." : nil }
+        return Section {
+            Button(action: model.startDownload) { Label("Download test support", systemImage: "checkmark.diamond") }
+        } footer: {
+            Text("Needed to run the tests in a project's Tests folder on this iPhone." + (size ?? ""))
+        }
     }
 
     private func manageSection(_ model: SDKSetupModel, isDefault: Bool) -> some View {

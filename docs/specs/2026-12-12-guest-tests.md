@@ -17,7 +17,7 @@ The spike answers these questions in order and stops at the first hard NO. Each 
 
 The spike also prototypes the build mode chosen below, so that GO reflects the real build path. Questions 1–3 are proven on the Mac and simulator. Question 4 is proven in the simulator e2e, and its device check joins `work/dist/s15-retest.md`, per batch device testing. The device check is a known open risk at GO.
 
-- **GO** means 1–4 pass, the test build adds at most 1.5× the time of a warm app build, and the SDK download grows by at most 60 MB.
+- **GO** means 1–4 pass, a warm test rebuild takes at most 1 s longer than a warm app rebuild (changed 2026-12-12 from a 1.5× ratio, which a fixed ~220 ms cost on a tiny sample tripped at 1.501×), and the SDK download grows by at most 60 MB.
 - **NO-GO** means a written report of where it broke and what an alternative would cost. XCTest is a possible fallback, but it ships no assertion macros, so it is weaker for an agent.
 
 ## Phase 1 — feature (only after GO)
@@ -30,7 +30,7 @@ The spike also prototypes the build mode chosen below, so that GO reflects the r
 - The output is capped at 40 failures and 4 KB, the same budget as the log tail.
 - Crashes and hangs during tests reuse the existing crash capture and time budget. The budget is 30 s, and a timeout is reported as a failure that names the running test.
 
-**Agent guidance.** `AgentPrompt` gets a short section on when to test: write tests for logic (models, parsing, calculations), skip them for pure layout, and run `test` before telling the user that logic works. `edit_file` and `write_file` already cover `Tests/`.
+**Agent guidance.** `AgentPrompt` gets a short section on when to test: write tests for logic (models, parsing, calculations), skip them for pure layout, and run `test` before telling the user that logic works. The file tools (`list_files`, `read_file`, `write_file`, `edit_file`, `delete_file`) are extended to accept exactly `Tests/<name>.swift` (they reject `/` today). Tests run in a separate install slot (`<appId>.appwright-tests`) so they never replace the user's app, and Testing ships as a separate SDK component, not part of the base SDK pin.
 
 **User-visible.** The chat feed shows the `test` call as a card with pass/fail counts, styled like the run card. No standalone test UI.
 

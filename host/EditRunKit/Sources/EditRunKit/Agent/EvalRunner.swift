@@ -50,6 +50,7 @@ public final class EvalRunner {
     @ObservationIgnored private let clock: () -> Date
     @ObservationIgnored private let reference: AgentReference?
     @ObservationIgnored private let makeRunApp: (@MainActor (any AgentBuilding, @escaping @MainActor () -> URL?) -> AgentRunHandler?)?
+    @ObservationIgnored private let runTests: (@MainActor (UUID, String?) async throws -> TestRunResult)?
     @ObservationIgnored private let prepareRun: @MainActor (Int, Project) -> URL?
     @ObservationIgnored private let onRunFinished: @MainActor (Int, Project, AgentRunRecord) -> String?
 
@@ -62,20 +63,22 @@ public final class EvalRunner {
     /// `makeBackend` gets the prompt's index. `makeRunApp` is the chat's app runner (nil: runs can't launch the app).
     /// `prepareRun` creates the run's folder before the run, so screenshots have somewhere to land, and returns it.
     /// `onRunFinished` is where the host writes that run's `agent.json`; it returns the run's folder name (nil if
-    /// saving failed), which is kept on the result. `repetitions` is clamped to 1–3.
+    /// saving failed), which is kept on the result. `repetitions` is clamped to 1–3. `runTests` runs a project's tests
+    /// with an optional filter: it backs the agent's `test` tool and the hidden oracle (nil: neither is available).
     public init(prompts: [String], store: ProjectStore, model: AgentModel, repetitions: Int = 1, budgetUSD: Double = .infinity,
                 makeBackend: @escaping @MainActor (Int) -> any AgentBackend, builder: any AgentBuilding,
                 isKnownSymbol: @escaping @Sendable (String) -> Bool,
                 clock: @escaping () -> Date = Date.init,
                 reference: AgentReference? = nil,
                 makeRunApp: (@MainActor (any AgentBuilding, @escaping @MainActor () -> URL?) -> AgentRunHandler?)? = nil,
+                runTests: (@MainActor (UUID, String?) async throws -> TestRunResult)? = nil,
                 prepareRun: @escaping @MainActor (Int, Project) -> URL? = { _, _ in nil },
                 onRunFinished: @escaping @MainActor (Int, Project, AgentRunRecord) -> String?) {
         self.prompts = prompts; self.store = store; self.model = model; self.makeBackend = makeBackend
         self.repetitions = min(max(repetitions, Self.repetitionRange.lowerBound), Self.repetitionRange.upperBound)
         self.budgetUSD = budgetUSD
         self.builder = builder; self.clock = clock; self.reference = reference; self.makeRunApp = makeRunApp
-        self.prepareRun = prepareRun; self.onRunFinished = onRunFinished
+        self.prepareRun = prepareRun; self.onRunFinished = onRunFinished; self.runTests = runTests
         self.isKnownSymbol = isKnownSymbol
     }
 
@@ -118,21 +121,34 @@ public final class EvalRunner {
         let inner = makeRunApp?(builder, { folder })
         let runner = AgentRunner(backend: makeBackend(index),
                                  executor: ProjectToolExecutor(store: store, projectID: project.id, builder: builder, isKnownSymbol: isKnownSymbol),
-                                 model: model, clock: clock, runApp: inner.map(Self.withFinalScreenshot), reference: reference)
+                                 model: model, clock: clock, runApp: inner.map(Self.withFinalScreenshot), reference: reference,
+                                 test: runTests.map { run in { filter in try await run(project.id, filter) } })
         current = runner
         await runner.run(prompt: prompt)
         let compiled = if case .succeeded = runner.outcome { true } else { false }
         let report = runner.lastRunReport
         var shot = Self.finalShot(report)
         if shot == nil, compiled { shot = await captureOnly(inner) }
+        let ranTests = runner.log.contains { if case .toolCall(AgentTools.testName, _) = $0.kind { true } else { false } }
+        let wroteTests = ranTests && !((try? store.testFiles(of: project.id)) ?? []).isEmpty
+        let correct = await judge(prompt: prompt, projectID: project.id, compiled: compiled)
         let recordFolder = onRunFinished(index, project, runner.makeRecord())
         results.append(EvalResult(promptIndex: index, repetition: repetition, prompt: prompt, compiled: compiled,
                                   buildAttempts: runner.builds, turns: runner.turns, usage: runner.usage,
                                   costUSD: runner.costUSD, seconds: runner.wallTimeSeconds, runFolder: recordFolder,
                                   launch: EvalLaunch.classify(report, hangThresholdMs: EvalLaunch.hangThresholdMs),
                                   runCount: runner.runs, screenshot: shot?.file,
-                                  knownCostUSD: runner.knownCostUSD))
+                                  knownCostUSD: runner.knownCostUSD, wroteTests: wroteTests, correct: correct))
         return runner.outcome
+    }
+
+    /// Runs the prompt's hidden oracle against the finished project, then removes it. Nil when the prompt has none or
+    /// tests can't run here; false when the app didn't compile, or the oracle failed or couldn't be written.
+    private func judge(prompt: String, projectID: UUID, compiled: Bool) async -> Bool? {
+        guard let oracle = EvalOracle.oracle(for: prompt), let runTests else { return nil }
+        guard compiled, (try? store.write(path: oracle.path, contents: oracle.source, in: projectID)) != nil else { return false }
+        defer { try? store.delete(path: oracle.path, in: projectID) }
+        return (try? await runTests(projectID, EvalOracle.suiteName))?.outcome == .passed
     }
 
     /// The final check asks for a screenshot, so a healthy run ends with a picture to judge.

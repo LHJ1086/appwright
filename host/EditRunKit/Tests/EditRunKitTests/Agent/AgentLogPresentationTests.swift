@@ -290,3 +290,48 @@ private func entries(_ kinds: AgentLogEntry.Kind...) -> [AgentLogEntry] {
         #expect(AgentLogPresentation.rows(from: none, phase: .idle).first?.screenshot == nil)
     }
 }
+
+/// The `test` call's card: counts first, styled like the run card.
+@Suite struct AgentTestCardTests {
+    private func row(_ kind: AgentLogEntry.Kind) -> AgentLogRow? {
+        AgentLogPresentation.rows(from: entries(.toolCall(name: "test", target: nil), kind), phase: .idle).last
+    }
+
+    @Test func aRunShowsItsCountsAndPassesOrFailsByThem() throws {
+        let failing = try #require(row(.ranTests(passed: 4, failed: 1, outcome: .failed)))
+        #expect(failing.title == "Ran tests: 4 passed, 1 failed")
+        #expect(failing.tone == .failure)
+        let passing = try #require(row(.ranTests(passed: 1, failed: 0, outcome: .passed)))
+        #expect(passing.title == "Ran tests: 1 passed")
+        #expect(passing.tone == .success)
+        // The call row gives way to its result, as run's does.
+        #expect(AgentLogPresentation.rows(from: entries(.toolCall(name: "test", target: nil),
+                                                         .ranTests(passed: 1, failed: 0, outcome: .passed)), phase: .idle).count == 1)
+    }
+
+    @Test func aTimeoutOrCrashNamesTheTestThatWasRunning() throws {
+        let timedOut = try #require(row(.ranTests(passed: 2, failed: 0, outcome: .timedOut, runningTest: "waitsForever")))
+        #expect(timedOut.title == "Tests timed out")
+        #expect(timedOut.detail == "in waitsForever · 2 passed")
+        #expect(timedOut.tone == .failure)
+        let crashed = try #require(row(.ranTests(passed: 0, failed: 0, outcome: .crashed, runningTest: "parses")))
+        #expect(crashed.title == "Tests crashed")
+        #expect(crashed.detail == "in parses")
+    }
+
+    @Test func unavailableAndInterruptedRunsAreNotFailures() throws {
+        let unavailable = try #require(row(.ranTests(passed: 0, failed: 0, outcome: .unavailable)))
+        #expect(unavailable.title == "Tests not available")
+        #expect(unavailable.tone == .neutral)
+        let interrupted = try #require(row(.ranTests(passed: 0, failed: 0, outcome: .interrupted)))
+        #expect(interrupted.title == "Tests interrupted")
+        #expect(interrupted.tone == .warning)
+    }
+
+    @Test func theCallReadsAsRunningTests() throws {
+        let pending = AgentLogPresentation.rows(from: entries(.toolCall(name: "test", target: "evenSplit")), phase: .tool(name: "test"))
+        #expect(pending.first?.title == "Running tests")
+        #expect(pending.first?.fileName == "evenSplit")
+        #expect(AgentLogPresentation.label(of: "test") == "Run tests")
+    }
+}

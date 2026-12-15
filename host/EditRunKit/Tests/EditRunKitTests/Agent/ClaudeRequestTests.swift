@@ -88,7 +88,9 @@ private func body(_ messages: [AgentMessage] = [userMsg("hi")], tools: [ToolSpec
 
     @Test func aThreadFrozenWithTwentyTwoStrictToolsStaysUnderTheLimit() throws {
         // The s30 shape: 22 tools saved in the thread's frozen prefix, round-tripped through the thread file.
-        let s30 = AgentTools.specs(webSearch: true).filter { $0.name != AgentTools.editFileName && $0.name != AgentTools.setBuildSettingName }
+        let s30 = AgentTools.specs(webSearch: true).filter {
+            ![AgentTools.editFileName, AgentTools.setBuildSettingName, AgentTools.testName].contains($0.name)
+        }
         #expect(s30.count == 22)
         let saved = try AgentThreadCodec.encode(AgentThread(model: "m", prefix: AgentPrefix(system: "S", tools: s30)))
         let frozen = try #require(try AgentThreadCodec.decode(saved).prefix).tools

@@ -224,6 +224,8 @@ public enum AgentLogPresentation {
             shown.notes = AgentStepFeed.notes(hangMs: hangMs, peakBytes: peakBytes)
             shown.screenshots = Array(([screenshot].compactMap { $0 } + (extra ?? [])).prefix(AgentStepFeed.maxThumbnails))
             return shown
+        case .ranTests(let passed, let failed, let outcome, let runningTest):
+            return testRow(id: id, passed: passed, failed: failed, outcome: outcome, runningTest: runningTest)
         case .stoppedInBackground:
             return AgentLogRow(id: id, symbol: "moon.zzz", tone: .warning, title: "Stopped in background")
         case .askedNetworkAccess(let domain):
@@ -277,6 +279,7 @@ public enum AgentLogPresentation {
         case .toolCall, .namedApp, .turnUsage, .askedQuestions, .userAdded, .stoppedInBackground, .thinkingDropped, .pausedForNetwork,
              .askedNetworkAccess, .networkAccess: false
         case .ranApp: tool == "run"
+        case .ranTests: tool == AgentTools.testName
         case .readDesignGuide: tool == "design_guide"
         case .lookedUpDocs: tool == "apple_docs"
         case .readPage: tool == "read_page"
@@ -301,6 +304,7 @@ public enum AgentLogPresentation {
         case "delete_file": ("trash", "Deleting", "Delete")
         case "build": ("hammer", "Building", "Build")
         case "run": ("play.circle", "Running the app", "Run")
+        case AgentTools.testName: ("diamond", "Running tests", "Run tests")
         case "design_guide": ("book", "Reading the design guide", "Read design guide")
         case "apple_docs": ("doc.text.magnifyingglass", "Looking up Apple docs", "Look up Apple docs")
         case "write_asset": ("doc.badge.plus", "Writing", "Write")
@@ -318,6 +322,29 @@ public enum AgentLogPresentation {
         }
         return AgentLogRow(id: id, symbol: symbol, tone: .neutral, title: isRunning ? running : done,
                            fileName: target, isPending: isRunning)
+    }
+
+    /// The `test` card, styled like the run card: counts lead, and a timeout or crash names the test it stopped in.
+    /// Diamonds, as in Xcode's test navigator, so a passing run never reads as the green seal of a built app.
+    private static func testRow(id: Int, passed: Int, failed: Int, outcome: TestRunResult.Outcome,
+                                runningTest: String?) -> AgentLogRow {
+        let counts = failed > 0 ? "\(passed) passed, \(failed) failed" : "\(passed) passed"
+        let stoppedIn = [runningTest.map { "in \($0)" }, passed + failed > 0 ? counts : nil]
+            .compactMap { $0 }.joined(separator: " · ")
+        let detail = stoppedIn.isEmpty ? nil : stoppedIn
+        let (symbol, tone, title): (String, AgentLogRow.Tone, String) = switch outcome {
+        case .passed, .failed:
+            failed == 0 ? ("checkmark.diamond.fill", .success, "Ran tests: \(counts)") : ("xmark.diamond.fill", .failure, "Ran tests: \(counts)")
+        case .noTests: ("diamond", .warning, "No tests ran")
+        case .timedOut: ("clock.badge.exclamationmark", .failure, "Tests timed out")
+        case .crashed: ("exclamationmark.octagon.fill", .failure, "Tests crashed")
+        case .launchFailed: ("exclamationmark.octagon.fill", .failure, "Tests didn't launch")
+        case .buildFailed: ("xmark.circle.fill", .failure, "Tests didn't build")
+        case .interrupted: ("pause.circle.fill", .warning, "Tests interrupted")
+        case .unavailable: ("diamond", .neutral, "Tests not available")
+        }
+        let shownDetail = outcome == .passed || outcome == .failed ? nil : detail
+        return AgentLogRow(id: id, symbol: symbol, tone: tone, title: title, detail: shownDetail)
     }
 
     static func runLabel(_ outcome: AgentAppRunOutcome) -> String {
@@ -340,6 +367,7 @@ public enum AgentLogPresentation {
         case "delete_file": "Delete file"
         case "build": "Build"
         case "run": "Run the app"
+        case AgentTools.testName: "Run tests"
         case "design_guide": "Read design guide"
         case "apple_docs": "Look up Apple docs"
         case "write_asset": "Write asset"

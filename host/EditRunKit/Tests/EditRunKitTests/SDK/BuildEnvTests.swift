@@ -117,3 +117,54 @@ import Testing
         #expect(env.sdk == bundled.path)
     }
 }
+
+/// Tests builds link the Swift Testing runtime of the project's own SDK: never another SDK's, never a fallback.
+@Suite struct TestingRuntimeTests {
+    private let dir: TempDir
+    private var resources: URL { dir.url.appendingPathComponent("App.app") }
+    private var bundled: URL { resources.appendingPathComponent(ToolchainLayout.testingFolder) }
+    private let testingPin = SDKCatalog.Pin(sdkName: "iphoneos", sdkVersion: "99.0", indexSHA256: String(repeating: "b", count: 64),
+                                            resourceName: "iphoneos-99.0-testing")
+
+    init() throws {
+        dir = try TempDir("testing-runtime")
+        try FileManager.default.createDirectory(at: bundled.appendingPathComponent("Testing.framework"), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: resources.appendingPathComponent("SDK/iphonesimulator"), withIntermediateDirectories: true)
+    }
+
+    private func layout(pin: SDKCatalog.Pin?) -> ToolchainLayout {
+        ToolchainLayout(resources: resources, frameworks: resources.appendingPathComponent("Frameworks"),
+                        sdks: SDKLocator(sdkRoot: dir.url.appendingPathComponent("SDK"), bundleResources: resources,
+                                         catalog: SDKCatalog.Catalog(pins: [])),
+                        testingPin: pin)
+    }
+
+    private func testsEnvironment(_ layout: ToolchainLayout, projectSDK: String) throws -> BuildEnvironment {
+        try layout.environment(platform: .simulator, minOS: "26.1", sdkVersion: "99.0", projectSDK: projectSDK,
+                               moduleCache: dir.url.appendingPathComponent("MC"), compilerID: "c")
+    }
+
+    @Test func aProjectOnTheTestingSDKLinksThatSDKsRuntime() throws {
+        let layout = layout(pin: testingPin)
+        #expect(layout.testing(for: .simulator, projectSDK: "99.0") == .installed(bundled))
+        #expect(try testsEnvironment(layout, projectSDK: "99.0").testingFrameworksPath == bundled.path)
+    }
+
+    @Test func aProjectOnAnotherSDKFailsClearlyEvenWithARuntimeAtHand() throws {
+        let layout = layout(pin: testingPin)
+        let availability = layout.testing(for: .simulator, projectSDK: "98.0")
+        let reason = try #require(availability.unavailableReason)
+        #expect(reason.contains("iOS SDK 98.0") && reason.contains("iOS SDK 99.0"), "names the project's SDK and the one with tests")
+        #expect(try testsEnvironment(layout, projectSDK: "98.0").testingFrameworksPath == nil, "no fallback to another SDK's runtime")
+    }
+
+    @Test func aBuildWithoutATestingComponentHasNoTests() throws {
+        let reason = try #require(layout(pin: nil).testing(for: .simulator, projectSDK: "99.0").unavailableReason)
+        #expect(reason.contains("test support"))
+    }
+
+    @Test func onAPhoneTheBundledSimulatorCopyIsNeverUsed() throws {
+        let reason = try #require(layout(pin: testingPin).testing(for: .device, projectSDK: "99.0").unavailableReason)
+        #expect(reason.contains("iOS SDK 99.0"))
+    }
+}

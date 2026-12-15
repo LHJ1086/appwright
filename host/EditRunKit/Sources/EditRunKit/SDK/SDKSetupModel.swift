@@ -41,9 +41,11 @@ public final class SDKSetupModel {
         public let download: Int
         public let installed: Int
         public let xipURL: URL
+        /// The Testing component's share of `download`, which is all a top-up fetches; 0 without one.
+        public let testingDownload: Int
 
-        public init(download: Int, installed: Int, xipURL: URL) {
-            self.download = download; self.installed = installed; self.xipURL = xipURL
+        public init(download: Int, installed: Int, xipURL: URL, testingDownload: Int = 0) {
+            self.download = download; self.installed = installed; self.xipURL = xipURL; self.testingDownload = testingDownload
         }
 
         public var freeNeeded: Int { download * 3 / 2 }
@@ -68,6 +70,10 @@ public final class SDKSetupModel {
     }
 
     public let pin: SDKCatalog.Pin
+    /// The Swift Testing component that belongs to this SDK version, when it has one and this device downloads it.
+    public let testingPin: SDKCatalog.Pin?
+    /// The SDK is installed but its Testing component isn't: tests can't run until the top-up (`startDownload`).
+    public private(set) var needsTesting = false
     public private(set) var phase: Phase {
         didSet { keepAwakeWhileBusy() }
     }
@@ -88,16 +94,19 @@ public final class SDKSetupModel {
     /// Short tasks the actions start (pause, cancel, delete, sizes), kept so `settle()` can wait for them.
     private var chores: [UUID: Task<Void, Never>] = [:]
     private var isPausing = false
+    /// Re-download asked for everything again, not just what's missing.
+    private var isRefetching = false
     /// Resume was tapped while the pause was still unwinding.
     private var isResumeQueued = false
     /// Keeps the screen on while a download or import runs (the agent does the same while it works).
     private let setIdleTimerDisabled: (Bool) -> Void
     private var isKeptAwake = false
 
-    public init(pin: SDKCatalog.Pin, locator: SDKLocator, session: InMemoryAppleSession, requests: Requests = .none,
+    public init(pin: SDKCatalog.Pin, testingPin: SDKCatalog.Pin? = nil, locator: SDKLocator, session: InMemoryAppleSession, requests: Requests = .none,
                 makeInstaller: @escaping (any AppleSessionProvider) -> SDKInstaller,
                 loadSizes: @escaping () async -> Sizes?, setIdleTimerDisabled: @escaping (Bool) -> Void = { _ in }, phase: Phase? = nil) {
         self.pin = pin
+        self.testingPin = testingPin
         self.setIdleTimerDisabled = setIdleTimerDisabled
         self.locator = locator
         self.session = session
@@ -105,7 +114,10 @@ public final class SDKSetupModel {
         self.makeInstaller = makeInstaller
         self.loadSizes = loadSizes
         self.phase = .missing
-        if let phase { self.phase = phase } else { refresh() }
+        if let phase {
+            self.phase = phase  // a screenshot scene's fixed phase
+            if case .installed = phase { needsTesting = isTestingMissing }
+        } else { refresh() }
         chore { [weak self] in self?.sizes = await loadSizes() }
     }
 
@@ -126,6 +138,7 @@ public final class SDKSetupModel {
     public func refresh() {
         let status = locator.status(sdkName: pin.sdkName, version: pin.sdkVersion)
         if case .installed = status { isOnDisk = true } else { isOnDisk = false }
+        needsTesting = isOnDisk && isTestingMissing
         guard work == nil else { return }
         switch status {
         case let .installed(_, version, bytes): phase = .installed(version: version == SDKLocator.bundledVersion ? nil : version, bytes: bytes)
@@ -134,11 +147,14 @@ public final class SDKSetupModel {
         }
     }
 
+    private var isTestingMissing: Bool { testingPin.map { locator.testingDirectory(for: $0) == nil } == true }
+
     public func startDownload() {
         guard work == nil else { return }
         guard session.hasCookie else { requests.signIn(); return }
         let installer = currentInstaller()
         isPausing = false
+        let refetch = isRefetching
         let total = sizes?.download ?? 0
         if case let .downloading(completed, known, _) = phase {
             phase = .downloading(completed: completed, total: max(known, total), isPaused: false)
@@ -147,7 +163,7 @@ public final class SDKSetupModel {
         }
         work = Task { [weak self] in
             do {
-                try await installer.start()
+                try await installer.start(refetch: refetch)
                 self?.finished(nil)
             } catch {
                 self?.finished(error as? SDKDownloadError ?? .writeFailed)
@@ -175,6 +191,7 @@ public final class SDKSetupModel {
     public func cancel() {
         isResumeQueued = false
         isPausing = false
+        isRefetching = false
         let installer = installer
         let running = work
         chore { [weak self] in
@@ -214,7 +231,11 @@ public final class SDKSetupModel {
     }
 
     /// Re-downloads over the installed SDK; the old one stays until the new one is verified.
-    public func redownload() { startDownload() }
+    public func redownload() {
+        guard work == nil else { return }
+        isRefetching = true
+        startDownload()
+    }
 
     public func importChosen(_ result: Result<URL, Error>) {
         guard case .success(let url) = result else { return }
@@ -256,6 +277,7 @@ public final class SDKSetupModel {
     /// Back to the start after a failure the person dismisses.
     public func dismissFailure() {
         guard case .failed = phase else { return }
+        isRefetching = false
         phase = .missing
         refresh()
     }
@@ -318,12 +340,14 @@ public final class SDKSetupModel {
         self.isResumeQueued = false
         switch error {
         case nil:
+            isRefetching = false
             detach()
             refresh()
         case .cancelled? where isPausing:
             // Paused: keep the progress and the installer, and start again if resume was tapped meanwhile.
             if isResumeQueued { startDownload() }
         case .cancelled?:
+            isRefetching = false
             detach()
             refresh()
         case .sessionExpired?:

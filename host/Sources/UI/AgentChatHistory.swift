@@ -17,7 +17,7 @@ struct AgentChatHistory: View {
     /// The `-ui-demo agent-chat-assets` screenshot scene opens its one request's log so the asset rows show.
     /// Screenshot scenes whose point is the first request's log open it on launch.
     private static let expandsFirstRequest = DebugLaunch.containsAny(of: ["agent-chat-assets", "agent-chat-web", "agent-chat-screenshot",
-                                                                          "agent-chat-steps", "agent-chat-steps-failed", "agent-chat-run-hang"])
+                                                                          "agent-chat-steps", "agent-chat-steps-failed", "agent-chat-run-hang", "agent-chat-tests"])
     private static let scrollsToEndOnOpen = DebugLaunch.containsAny(of: ["agent-chat-retry", "agent-chat-answer", "agent-chat-built-reply", "agent-chat-review-findings", "agent-chat-review-clean"])
     /// `-ui-demo-scroll-y <points>` (DEBUG, with `-ui-demo <scene>`): the transcript opens scrolled that far down, so
     /// screenshot scripts can capture the rows below the first screen at successive offsets.

@@ -41,6 +41,7 @@ struct ProjectView: View {
     @State private var fileNameDraft = ""
     @State private var fileToDelete: String?
     @State private var isShowingAssets = false
+    @State private var isShowingTests = false
     @State private var isShowingNotes = false
     @State private var isShowingCheckpoints = false
     @State private var sourceSharing = SourceSharing()
@@ -150,6 +151,10 @@ struct ProjectView: View {
                                               isLocked: isAgentRunning || env.scenario?.locksProjectTools == true))
             .sourceSharing(sourceSharing)
             .modifier(AssetsPresentation(isPresented: $isShowingAssets, model: model, isLocked: isAgentRunning))
+            .sheet(isPresented: $isShowingTests) {
+                TestsSheet(files: model.testFiles, contents: model.testFileContents)
+                    .presentationDetents([.medium, .large])
+            }
             .modifier(PackagesPresentation(model: $packages, isLocked: isAgentRunning))
             .modifier(NotificationsPresentation(isPresented: $isShowingNotifications, projectID: model.project.id,
                                                 scheduler: env.scenario?.notificationsDemo?.scheduler(projectID: model.project.id)
@@ -205,6 +210,7 @@ struct ProjectView: View {
         VStack(spacing: 0) {
             FileListView(files: model.project.fileOrder, selected: model.selectedFile, issueCounts: issueMarkers,
                          assetCount: model.assets.count, onShowAssets: { isShowingAssets = true },
+                         testCount: model.testFiles.count, onShowTests: { isShowingTests = true },
                          onSelect: model.select, onAdd: { prompt(.add) },
                          onRename: { prompt(.rename($0)) },
                          onDelete: { if !isAgentRunning { fileToDelete = $0 } },

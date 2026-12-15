@@ -25,6 +25,15 @@ public enum SDKCatalog {
             resourceName: "iphoneos-27.2"),
     ]
 
+    /// The Swift Testing component and the one SDK version it belongs to; projects on any other SDK can't run tests.
+    /// The index automation rewrites its literals (scripts/sdk-index/pins.py update testing), so keep this exact shape.
+    /// `testing` when it belongs to `pin`'s SDK version, else nil.
+    public static func testing(for pin: Pin, in testing: Pin? = Self.testing) -> Pin? {
+        testing.flatMap { $0.sdkName == pin.sdkName && $0.sdkVersion == pin.sdkVersion ? $0 : nil }
+    }
+
+    public static let testing = Pin(sdkName: "iphoneos", sdkVersion: "27.3", indexSHA256: "2138f354e77dc324b01397188652eb8c144033996c6670097ed1bc58909a695a", resourceName: "iphoneos-27.3-testing")
+
     /// A set of pins. Constructed once by the app and injected, so DEBUG builds and tests can add entries.
     public struct Catalog: Sendable, Equatable {
         public let pins: [Pin]

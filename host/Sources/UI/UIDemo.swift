@@ -77,6 +77,8 @@ struct UIDemo: ScriptedScenario {
         case agentSteps = "agent-chat-steps"
         case agentStepsFailed = "agent-chat-steps-failed"
         case agentRunHang = "agent-chat-run-hang"
+        /// The `test` tool's cards: a failing run, the passing rerun and a timeout (see `UIDemo+Steps.swift`).
+        case agentTests = "agent-chat-tests"
         /// The chat sheet's composer with two files attached and one refused, caption showing; `-seen` after a send
         /// carried files, so no caption. The Assets sheet with files in both its sections.
         case agentChatAttachments = "agent-chat-attachments"
@@ -213,7 +215,7 @@ struct UIDemo: ScriptedScenario {
             case .agentChatEmpty, .agentChatModelPicker, .agentChatModelPicked, .agentChatHistory, .agentChatBanner, .agentChatUnusable, .agentAsk, .agentAskArrives, .agentNetworkAsk, .agentChatAssets, .agentChatScreenshot, .agentChatWeb,
                  .agentChatAttachments, .agentChatAttachmentsSeen, .agentChatAttachmentsPasted, .agentChatShotDraft, .agentChatInterrupted, .agentChatRetry, .agentChatAnswer, .agentChatBuiltReply, .agentChatReviewFindings, .agentChatReviewClean, .agentChatCostPartial, .agentChatCostTiny, .agentChats, .agentChatsRename, .agentChatsDelete, .agentNewChatConfirm,
                  .agentCheckToast, .agentCheckToastProblem: .running
-            case .agentSteps, .agentStepsFailed, .agentRunHang: .running
+            case .agentSteps, .agentStepsFailed, .agentRunHang, .agentTests: .running
             default: nil
             }
         }
@@ -327,7 +329,7 @@ struct UIDemo: ScriptedScenario {
             AgentChatDemo(prompt: nil, large: true)
         case .agentChatFailed: AgentChatDemo(prompt: "Make the high temperature stand out", large: true)
         case .agentChatContextFull: AgentChatDemo(prompt: "Add a radar map under the forecast", large: true)
-        case .agentSteps, .agentStepsFailed, .agentRunHang: AgentChatDemo(prompt: nil, large: true)
+        case .agentSteps, .agentStepsFailed, .agentRunHang, .agentTests: AgentChatDemo(prompt: nil, large: true)
         case .agentAsk: AgentChatDemo(prompt: nil, large: true, presetsAnswers: true)
         case .agentAskArrives: AgentChatDemo(prompt: nil)
         case .agentNetworkAsk: AgentChatDemo(prompt: nil, large: true)
@@ -658,7 +660,7 @@ struct UIDemo: ScriptedScenario {
         case .agentChatScreenshot:
             AgentChatDemo.seedThread(store: store, projectID: projectID, requests: 0, contextTokens: 24_600, includingScreenshots: true)
             Self.seedScreenshots()
-        case .agentSteps, .agentStepsFailed, .agentRunHang:
+        case .agentSteps, .agentStepsFailed, .agentRunHang, .agentTests:
             seedStepsThread(scene, store: store, projectID: projectID)
         default:
             break
@@ -680,7 +682,7 @@ struct UIDemo: ScriptedScenario {
              .agentChatHistory, .agentChatBanner, .agentChatFailed, .agentChatContextFull, .agentChatUnusable, .agentChatInterrupted, .agentChatRetry, .agentChatAnswer, .agentChatBuiltReply, .agentChatReviewFindings, .agentChatReviewClean, .agentChatCostPartial, .agentChatCostTiny, .agentAsk, .agentAskArrives, .agentNetworkAsk, .agentChatAssets, .agentChatScreenshot, .agentChatWeb, .agentChatAttachments, .agentChatAttachmentsSeen, .agentChatAttachmentsPasted, .agentChatShotDraft, .assets, .assetsAttachments, .assetsExpanded, .assetsFolderMenu, .assetsMove, .assetsDeleteFolder, .networkAccess, .packagesEmpty, .packagesList, .packagesAdding, .packagesError,
              .agentAccessory, .agentAccessoryAsk, .agentChats, .agentChatsRename, .agentChatsDelete, .agentNewChatConfirm:
             break
-        case .agentSteps, .agentStepsFailed, .agentRunHang:
+        case .agentSteps, .agentStepsFailed, .agentRunHang, .agentTests:
             break
         case .editor where isSDKMissing:
             break

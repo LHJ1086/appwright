@@ -21,6 +21,9 @@ public struct AgentLogEntry: Identifiable, Equatable, Sendable, Codable {
         case ranApp(outcome: AgentAppRunOutcome, ranForMs: Int, final: Bool, screenshot: ScreenshotRef? = nil,
                     shot: ScreenshotRecord? = nil, steps: [AgentStepLine]? = nil, extraScreenshots: [ScreenshotRef]? = nil,
                     hangMs: Int? = nil, peakBytes: Int? = nil, extraShots: [ScreenshotRecord]? = nil)
+        /// The agent's `test` call ran the project's tests. `runningTest` names the test a timeout or crash stopped in.
+        /// A tests build that failed is logged as the call's error instead.
+        case ranTests(passed: Int, failed: Int, outcome: TestRunResult.Outcome, runningTest: String? = nil)
         /// The system ended the request's background task, which is treated exactly like the user's Cancel.
         case stoppedInBackground
         /// The agent read one topic of the design guide (`topic` is its slug).

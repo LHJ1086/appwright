@@ -17,6 +17,8 @@ public struct ImportReport: Equatable, Sendable {
         case invalidName
         case invalidContents
         case unreadable
+        /// An older SwiftPM repo's XCTest files (`LinuxMain.swift`, `import XCTest`): projects test with Swift Testing.
+        case swiftPMTestScaffolding
 
         public var text: String {
             switch self {
@@ -26,6 +28,7 @@ public struct ImportReport: Equatable, Sendable {
             case .invalidName: "its name can't be used in a project"
             case .invalidContents: "its contents aren't valid"
             case .unreadable: "couldn't be read"
+            case .swiftPMTestScaffolding: "it's SwiftPM test scaffolding for XCTest; tests here use Swift Testing"
             }
         }
     }

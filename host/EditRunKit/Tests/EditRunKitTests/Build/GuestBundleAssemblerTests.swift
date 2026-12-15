@@ -25,6 +25,22 @@ import Foundation
 
     private let plist: [String: Any] = ["CFBundleIdentifier": "x.y", "CFBundleExecutable": "Guest"]
 
+    /// A tests build ships Swift Testing inside the guest, where `-rpath @executable_path/Frameworks` finds it.
+    @Test func embeddedFrameworksLandInFrameworksWithTheirContents() throws {
+        let dir = try scratch()
+        let (exe, _) = try makeInputs(in: dir, assets: [:])
+        let fw = dir.appendingPathComponent("testing/Testing.framework")
+        try FileManager.default.createDirectory(at: fw, withIntermediateDirectories: true)
+        try Data("BIN".utf8).write(to: fw.appendingPathComponent("Testing"))
+        let dylib = dir.appendingPathComponent("testing/lib_TestingInterop.dylib")
+        try Data("DYLIB".utf8).write(to: dylib)
+        let app = dir.appendingPathComponent("Guest.app")
+        _ = try GuestBundleAssembler.assemble(executable: exe, executableName: "Guest", infoPlist: plist, assets: [],
+                                              frameworks: [fw, dylib], into: app)
+        #expect(try Data(contentsOf: app.appendingPathComponent("Frameworks/Testing.framework/Testing")) == Data("BIN".utf8))
+        #expect(try Data(contentsOf: app.appendingPathComponent("Frameworks/lib_TestingInterop.dylib")) == Data("DYLIB".utf8))
+    }
+
     @Test func assetsLandAtTheRootOfTheAppWithIdenticalBytes() throws {
         let dir = try scratch()
         let png = Data([0x89, 0x50, 0x4E, 0x47, 1, 2, 3])

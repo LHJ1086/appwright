@@ -54,6 +54,8 @@ public final class SDKLibrary {
                 loadSizes: @escaping (SDKCatalog.Pin) async -> SDKSetupModel.Sizes?,
                 projectsUsing: @escaping (String) -> [String] = { _ in [] },
                 setIdleTimerDisabled: @escaping (Bool) -> Void = { _ in },
+                /// Swift Testing's component, downloaded beside the SDK version it belongs to; the simulator bundles it.
+                testingPin: SDKCatalog.Pin? = nil,
                 /// Fixed phases by version, for screenshot scenes.
                 phases: [String: SDKSetupModel.Phase] = [:]) {
         self.catalog = catalog
@@ -70,7 +72,8 @@ public final class SDKLibrary {
         var awakeChanged: () -> Void = {}
         entries = catalog.pins(sdkName: sdkName).map { pin in
             Entry(pin: pin, model: SDKSetupModel(
-                pin: pin, locator: locator, session: session, requests: SDKSetupModel.Requests(
+                pin: pin, testingPin: buildPlatform == .device ? SDKCatalog.testing(for: pin, in: testingPin) : nil,
+                locator: locator, session: session, requests: SDKSetupModel.Requests(
                     signIn: { requestsFor(pin).signIn() }, chooseFile: { requestsFor(pin).chooseFile() }),
                 makeInstaller: { makeInstaller(pin, $0) }, loadSizes: { await loadSizes(pin) },
                 setIdleTimerDisabled: { _ in awakeChanged() },

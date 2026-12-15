@@ -189,6 +189,7 @@ public final class AgentRunner {
     @ObservationIgnored let askUser: AgentQuestionHandler?
     @ObservationIgnored var askStartedAt: Date?
     @ObservationIgnored let runApp: AgentRunHandler?
+    @ObservationIgnored let runTests: AgentTestHandler?
     /// The design guide and Apple docs; nil where the tools aren't available (their calls get an error result).
     @ObservationIgnored let reference: AgentReference?
     @ObservationIgnored let web: AgentWeb?
@@ -248,7 +249,8 @@ public final class AgentRunner {
                 foregroundGate: (any AgentForegroundGate)? = nil, assets: (any AssetDownloading)? = nil,
                 web: AgentWeb? = nil, requestStart: Int = 0, prefix: AgentPrefix = .current,
                 dropsMismatchedThinking: Bool = false, attachments: AttachmentExpander? = nil,
-                screenshots: ScreenshotExpander? = nil) {
+                screenshots: ScreenshotExpander? = nil, test: AgentTestHandler? = nil) {
+        self.runTests = test
         self.attachments = attachments; self.screenshotExpander = screenshots
         self.web = web; self.requestStart = requestStart
         self.prefix = prefix; self.dropsMismatchedThinking = dropsMismatchedThinking
@@ -697,10 +699,10 @@ public final class AgentRunner {
         return true
     }
 
-    func endRun(since start: Date) {
+    func endRun(since start: Date, tool: String = "run") {
         runningSeconds += clock().timeIntervalSince(start)
         runStartedAt = nil
-        phase = .tool(name: "run")
+        phase = .tool(name: tool)
     }
 
     /// The request is ending with a build that hasn't been edited since. Make the final check unless the agent's
@@ -784,6 +786,7 @@ public final class AgentRunner {
         case .removePackage(let name): name
         case .grepFiles(let query): query.pattern
         case .updateNotes: nil
+        case .test(let filter): filter
         case .listFiles, .build, .setAppIcon, .renameApp, .setBuildSetting, .askUser, .requestNetworkAccess, .run, .designGuide, .appleDocs, .readPage, .webSearch: nil
         }
     }

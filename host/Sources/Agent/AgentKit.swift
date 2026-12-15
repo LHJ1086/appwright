@@ -21,6 +21,8 @@ struct AgentKit {
     let makeAppRunner: (@MainActor (_ builder: any AgentBuilding, _ runFolder: @escaping @MainActor () -> URL?) -> AgentRunHandler?)?
     /// The same for an eval run: the final check closes a healthy app instead of leaving it open over the eval screen.
     let makeEvalAppRunner: (@MainActor (_ builder: any AgentBuilding, _ runFolder: @escaping @MainActor () -> URL?) -> AgentRunHandler?)?
+    /// The `test` tool's handler for one project; nil leaves `test` reporting that tests can't run here.
+    let makeTestRunner: (@MainActor (_ projectID: UUID) -> AgentTestHandler)?
     /// Called with every chat `makeChat` creates (the live smoke uses it to answer questions). Nil in the app.
     let chatCreated: (@MainActor (AgentChatSession) -> Void)?
     /// The design guide and Apple docs behind the `design_guide` and `apple_docs` tools. Nil where they aren't offered.
@@ -53,6 +55,7 @@ struct AgentKit {
          isKnownSymbol: @escaping @Sendable (String) -> Bool = { UIImage(systemName: $0) != nil },
          makeAppRunner: (@MainActor (_ builder: any AgentBuilding, _ runFolder: @escaping @MainActor () -> URL?) -> AgentRunHandler?)? = nil,
          makeEvalAppRunner: (@MainActor (_ builder: any AgentBuilding, _ runFolder: @escaping @MainActor () -> URL?) -> AgentRunHandler?)? = nil,
+         makeTestRunner: (@MainActor (_ projectID: UUID) -> AgentTestHandler)? = nil,
          chatCreated: (@MainActor (AgentChatSession) -> Void)? = nil,
          reference: AgentReference? = nil,
          assets: (any AssetDownloading)? = nil,
@@ -74,6 +77,7 @@ struct AgentKit {
         self.reference = reference
         self.makeAppRunner = makeAppRunner
         self.makeEvalAppRunner = makeEvalAppRunner
+        self.makeTestRunner = makeTestRunner
         self.isKnownSymbol = isKnownSymbol
         self.chatCreated = chatCreated
         self.makeBackend = makeBackend
@@ -94,7 +98,7 @@ struct AgentKit {
             loadKey: { settings.loadKey(for: $0) }, selectedModel: { settings.model },
             resolveModel: { settings.resolve($0, $1) },
             launch: launch, setIdleTimerDisabled: { UIApplication.shared.isIdleTimerDisabled = $0 },
-            makeAppRunner: makeAppRunner, reference: reference, assets: assets, web: web, packages: packages, hasSearchKey: hasSearchKey,
+            makeAppRunner: makeAppRunner, makeTestRunner: makeTestRunner, reference: reference, assets: assets, web: web, packages: packages, hasSearchKey: hasSearchKey,
             isBuildAvailable: isBuildAvailable, minimumOS: minimumOS, background: background, caps: caps,
             titleGenerator: ChatTitleGenerator(model: titler)))
         chatCreated?(session)
@@ -117,6 +121,7 @@ struct AgentKit {
                  runsRoot: documents.appendingPathComponent("runs"),
                  makeAppRunner: Self.appRunner(model: model),
                  makeEvalAppRunner: Self.appRunner(model: model, leavesAppOpen: false),
+                 makeTestRunner: Self.testRunner(model: model),
                  reference: Self.liveReference(),
                  assets: AssetDownloader(fetcher: URLSessionAssetFetcher(), resolver: SystemHostResolver()),
                  web: liveWeb(), packages: livePackages(), hasSearchKey: { (try? KeychainKeyStore.braveSearch.readKey()) != nil },
@@ -154,6 +159,21 @@ struct AgentKit {
         AgentReference(guide: BundleDesignGuideProvider(bundle: bundle),
                        docs: AppleDocsLookup(fetcher: URLSessionDocsFetcher(),
                                              cache: FileDocsCache(directory: caches.appendingPathComponent("AppleDocs"))))
+    }
+
+    /// The `test` tool's handler: a tests build through `model`'s pipeline, run in the tests install slot. Swift
+    /// Testing's runtime is the project's own SDK's, looked up on every call (the SDK can change between calls), and
+    /// read from the project the same way `BuildService` reads it.
+    @MainActor
+    static func testRunner(model: ProjectBuildModel, paths: BuildPaths = .live()) -> @MainActor (UUID) -> AgentTestHandler {
+        let projectsRoot = paths.projectsRoot
+        let locator = ProjectTestingLocator(layout: paths.toolchain, platform: BuildPaths.target.platform,
+                                            projectSDK: { try? ProjectStore(root: projectsRoot).load($0).build.sdkVersion })
+        return { projectID in
+            let adapter = AgentTestAdapter(model: model)
+            let run = TestRun(locator: locator, builder: adapter, launcher: adapter)
+            return { filter in try await run.run(projectID: projectID, filter: filter) }
+        }
     }
 
     /// The `run` tool's handler for chats that compile through `model`'s pipeline and launch in its launcher.

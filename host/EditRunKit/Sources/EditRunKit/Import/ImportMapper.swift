@@ -69,8 +69,12 @@ public enum ImportMapper {
             $0.count > ProjectNotes.maxBytes ? .tooLarge(limit: ProjectNotes.maxBytes) : nil
         }
 
-        let handled = Set(flatSwift.map(\.file.path) + candidates.map(\.path) + [base + manifestName, base + PackagesResolved.fileName,
-                                                                                    base + ProjectNotes.fileName])
+        let testsPrefix = BuildMode.testsFolder + "/"
+        let testCandidates = relative.filter { $0.rest.hasPrefix(testsPrefix) }.map { (rest: $0.rest, path: $0.file.path) }
+        let tests = testFiles(testCandidates, sources: sources, tree: tree, report: &report)
+
+        let handled = Set(flatSwift.map(\.file.path) + candidates.map(\.path) + testCandidates.map(\.path)
+                          + [base + manifestName, base + PackagesResolved.fileName, base + ProjectNotes.fileName])
         var skipped = ImportSkipCounter()
         for file in tree.files where !handled.contains(file.path) { skipped.add(file.path) }
         report.skippedByKind = skipped.counts
@@ -88,7 +92,7 @@ public enum ImportMapper {
             allowedDomains: sanitized(domains: manifest.allowedDomains ?? [], report: &report),
             origin: context.origin ?? manifest.origin,
             sources: sources, assets: assets.files, assetOrder: assetOrder,
-            packagesResolved: resolved, notes: notes, packages: [])
+            packagesResolved: resolved, notes: notes, packages: [], tests: tests)
         report.sourceCount = sources.count
         report.assetCount = assets.files.count
         return ImportMapping(plan: plan, report: report)
@@ -132,6 +136,40 @@ public enum ImportMapper {
     }
 
     // MARK: Shared
+
+    /// The `Tests/<name>.swift` files a project can hold, from `(rest, path)` pairs where `rest` is the path below the
+    /// project root. Anything else under `Tests/` (folders, other names, `..`), a name an app file already has, an `@main`
+    /// or bytes that aren't UTF-8 is skipped and reported, by the rules the store applies to a write.
+    /// `skipsXCTest` (a repo's best-effort import) also skips an older SwiftPM layout's XCTest scaffolding, which
+    /// would break every tests build.
+    static func testFiles(_ candidates: [(rest: String, path: String)], sources: [ImportPlan.File], tree: ImportTree,
+                          skipsXCTest: Bool = false, report: inout ImportReport) -> [ImportPlan.File] {
+        var accepted: [ImportPlan.File] = []
+        for candidate in candidates.sorted(by: { $0.rest < $1.rest }) {
+            guard let path = try? ProjectPath(candidate.rest), path.isTest,
+                  TestsRules.nameClashes(appFiles: sources.map(\.name), testFiles: accepted.map(\.name) + [path.path]).isEmpty
+            else { report.skips.append(.init(path: candidate.path, reason: .invalidName)); continue }
+            guard let data = try? tree.read(candidate.path) else {
+                report.skips.append(.init(path: candidate.path, reason: .unreadable)); continue
+            }
+            if skipsXCTest, let text = String(data: data, encoding: .utf8), isXCTestScaffolding(name: path.fileName, text) {
+                report.skips.append(.init(path: candidate.path, reason: .swiftPMTestScaffolding)); continue
+            }
+            guard let text = String(data: data, encoding: .utf8), !TestsRules.declaresMain(text) else {
+                report.skips.append(.init(path: candidate.path, reason: .invalidContents)); continue
+            }
+            accepted.append(.init(name: path.path, path: candidate.path))
+        }
+        return accepted
+    }
+
+    /// `LinuxMain.swift`, or a file that imports XCTest (possibly `@testable`), on a line of its own.
+    static func isXCTestScaffolding(name: String, _ text: String) -> Bool {
+        name == "LinuxMain.swift" || text.split(whereSeparator: \.isNewline).contains { line in
+            let words = line.split(whereSeparator: \.isWhitespace).filter { $0 != "@testable" }
+            return words.count >= 2 && words[0] == "import" && words[1] == "XCTest"
+        }
+    }
 
     /// Swift files whose bytes aren't UTF-8: the editor and compiler can't use them, so they are skipped and reported.
     static func nonUTF8Sources(_ files: [ImportTree.File], in tree: ImportTree) throws(ImportError) -> [String] {

@@ -47,7 +47,7 @@ public struct GuestInstaller {
         }
 
         let destination = applicationsURL.appendingPathComponent("\(bundleId).app", isDirectory: true)
-        let dataUUID = existingDataUUID(at: destination) ?? UUID().uuidString
+        let dataUUID = try claimContainer(bundleId: bundleId, destination: destination)
         for directory in [applicationsURL, dataURL.appendingPathComponent(dataUUID), tweaksURL] {
             try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
         }

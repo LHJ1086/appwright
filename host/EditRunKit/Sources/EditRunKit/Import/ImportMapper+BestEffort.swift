@@ -15,11 +15,17 @@ extension ImportMapper {
         var skipped = ImportSkipCounter()
         var swift: [ImportTree.File] = []
         var candidates: [ImportAssetPlanner.Candidate] = []
+        var testCandidates: [(rest: String, path: String)] = []
         // A zip's wrapper folder is the project itself: its name ("Contests", "Foo.playground") never excludes it.
         let wrapper = singleTopFolder(tree)
         for file in tree.files {
             let components = file.path.split(separator: "/").map(String.init)
             let inside = wrapper == nil ? components[...] : components.dropFirst()
+            // An Appwright-style flat `Tests/` folder at the project root; SwiftPM test targets stay excluded below.
+            if inside.count == 2, inside.first == BuildMode.testsFolder, components.last?.hasSuffix(ImportNames.swiftSuffix) == true {
+                testCandidates.append((rest: inside.joined(separator: "/"), path: file.path))
+                continue
+            }
             guard let last = components.last, !isExcluded(Array(inside)), !isManifest(last) else { continue }
             if inside.count == 1, !last.hasSuffix(ImportNames.swiftSuffix), isRepoDoc(last) {
                 skipped.add(file.path, as: .repoDocs)
@@ -38,6 +44,7 @@ extension ImportMapper {
         let sources = flattenedSources(swift.filter { !notUTF8.contains($0.path) }, report: &report)
         guard !sources.isEmpty else { throw .noSwiftSources }
         report.warnings += try entryPointWarnings(sources, tree: tree)
+        let tests = testFiles(testCandidates, sources: sources, tree: tree, skipsXCTest: true, report: &report)
 
         let assets = ImportAssetPlanner(tree: tree, limits: context.limits, sourceNames: sources.map(\.name)).plan(candidates)
         report.renames += assets.renames
@@ -54,7 +61,7 @@ extension ImportMapper {
         let plan = ImportPlan(shape: .bestEffort, name: name, displayName: name, bundleID: nil, icon: nil, template: .blank,
                               build: BuildSettings.default.withSDKVersion(context.defaultSDKVersion), allowedDomains: [], origin: context.origin, sources: sources,
                               assets: assets.files, assetOrder: assets.files.map(\.name), packagesResolved: nil, notes: nil,
-                              packages: packages.requests)
+                              packages: packages.requests, tests: tests)
         return ImportMapping(plan: plan, report: report)
     }
 

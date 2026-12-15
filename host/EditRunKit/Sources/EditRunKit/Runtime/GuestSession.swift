@@ -34,6 +34,8 @@ public enum GuestSession {
         public var lastFailure: String?
         /// The exit reason is already recorded (replace, scene timeout): the confirmed exit must not record it again.
         public var recorded = false
+        /// A tests run: its launch resolves only when the guest ends, never on a first scene.
+        public var resolvesOnExit = false
     }
 
     public enum State: Equatable, Sendable {
@@ -49,8 +51,8 @@ public enum GuestSession {
     public enum Event: Equatable, Sendable {
         case launchRequested(build: Int)
         /// `runtime.launch` returned the guest's controller. Present it now: its view loading is what starts
-        /// the extension request, so `.started` can't come first.
-        case controllerReady(build: Int)
+        /// the extension request, so `.started` can't come first. `resolvesOnExit` marks a tests run.
+        case controllerReady(build: Int, resolvesOnExit: Bool = false)
         case started(build: Int)
         case firstScene(build: Int)
         case failed(build: Int, String)
@@ -62,7 +64,11 @@ public enum GuestSession {
         case terminationTimedOut
         /// The guest's first scene never appeared within the launcher's cap.
         case firstSceneTimedOut(build: Int)
+        /// A tests guest's process never started within the launcher's cap (it has no scene to wait for).
+        case startTimedOut(build: Int)
     }
+
+    public static let testsDidNotStart = "The tests didn't start."
 
     public enum Effect: Equatable, Sendable {
         case terminateCurrent
@@ -78,7 +84,7 @@ public enum GuestSession {
     public static func reduce(_ state: State, _ event: Event) -> (State, [Effect]) {
         switch event {
         case .launchRequested(let build): launch(state, build)
-        case .controllerReady(let build): controllerReady(state, build)
+        case .controllerReady(let build, let resolvesOnExit): controllerReady(state, build, resolvesOnExit)
         case .started(let build): started(state, build)
         case .firstScene(let build): firstScene(state, build)
         case .failed(let build, let message): failed(state, build, message)
@@ -88,6 +94,7 @@ public enum GuestSession {
         case .showRequested: setShown(state, true)
         case .terminationTimedOut: timedOut(state)
         case .firstSceneTimedOut(let build): sceneTimedOut(state, build)
+        case .startTimedOut(let build): startTimedOut(state, build)
         }
     }
 
@@ -116,10 +123,10 @@ public enum GuestSession {
         }
     }
 
-    private static func controllerReady(_ state: State, _ build: Int) -> (State, [Effect]) {
+    private static func controllerReady(_ state: State, _ build: Int, _ resolvesOnExit: Bool) -> (State, [Effect]) {
         guard case .preparing(build) = state else { return (state, []) }
         let guest = Running(build: build, shown: true, hasStarted: false, hasShownScene: false,
-                            requested: nil, lastFailure: nil)
+                            requested: nil, lastFailure: nil, resolvesOnExit: resolvesOnExit)
         return (.running(guest), [.present])
     }
 
@@ -144,7 +151,7 @@ public enum GuestSession {
         guard case .running(var guest) = state, guest.build == build, !guest.hasShownScene,
               guest.requested == nil else { return (state, []) }
         guest.hasShownScene = true
-        return (.running(guest), [.recordLaunched(build: build)])
+        return (.running(guest), guest.resolvesOnExit ? [] : [.recordLaunched(build: build)])
     }
 
     private static func failed(_ state: State, _ build: Int, _ message: String) -> (State, [Effect]) {
@@ -198,6 +205,15 @@ public enum GuestSession {
         guest.recorded = true
         guest.shown = false
         return (.running(guest), effects)
+    }
+
+    private static func startTimedOut(_ state: State, _ build: Int) -> (State, [Effect]) {
+        guard case .running(let guest) = state, guest.build == build, !guest.hasStarted,
+              guest.requested == nil else { return (state, []) }
+        // No process: nothing will confirm an exit, so end it here; a late start is a stray.
+        let reason = ExitReason.launchFailed(testsDidNotStart)
+        return (.exited(build: build, reason),
+                [.terminateCurrent, .recordExit(build: build, reason)] + (guest.shown ? [.dismiss] : []))
     }
 
     private static func timedOut(_ state: State) -> (State, [Effect]) {

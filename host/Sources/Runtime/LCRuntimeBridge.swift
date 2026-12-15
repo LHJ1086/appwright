@@ -53,6 +53,8 @@ final class LCRuntimeBridge: GuestRuntime {
             shotAtMs: spec.shotAtMs.map { NSNumber(value: $0) },
             agentCheck: spec.agentCheck != nil,
             agentAccessibility: spec.agentAccessibility,
+            testRun: spec.testRun != nil,
+            testFilter: spec.testRun?.filter,
             onStart: { pid in onEvent(.started(pid: pid)) },
             onFirstScene: { onEvent(.firstScene) },
             onError: { message in onEvent(.failed(message)) },

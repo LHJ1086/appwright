@@ -9,6 +9,9 @@ struct FileListView: View {
     /// Number of non-Swift assets; the Assets chip is hidden at zero.
     var assetCount = 0
     var onShowAssets: () -> Void = {}
+    /// Number of test files (`Tests/`); the Tests chip is hidden at zero.
+    var testCount = 0
+    var onShowTests: () -> Void = {}
     let onSelect: (String) -> Void
     let onAdd: () -> Void
     let onRename: (String) -> Void
@@ -37,6 +40,9 @@ struct FileListView: View {
                     }
                     if assetCount > 0 {
                         AssetsChip(count: assetCount, action: onShowAssets)
+                    }
+                    if testCount > 0 {
+                        GroupChip(title: "Tests", symbol: "checkmark.seal", tint: .green, count: testCount, action: onShowTests)
                     }
                     Button(action: onAdd) {
                         Image(systemName: "plus")
@@ -98,12 +104,25 @@ private struct AssetsChip: View {
     let action: () -> Void
 
     var body: some View {
+        GroupChip(title: "Assets", symbol: "photo.on.rectangle", tint: .teal, count: count, action: action)
+    }
+}
+
+/// A chip after the file tabs that opens a group of files (Assets, Tests), with its count.
+private struct GroupChip: View {
+    let title: String
+    let symbol: String
+    let tint: Color
+    let count: Int
+    let action: () -> Void
+
+    var body: some View {
         Button(action: action) {
             HStack(spacing: 6) {
-                Image(systemName: "photo.on.rectangle")
+                Image(systemName: symbol)
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(.teal)
-                Text("Assets")
+                    .foregroundStyle(tint)
+                Text(title)
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                 Text("\(count)")
@@ -120,6 +139,6 @@ private struct AssetsChip: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Assets, \(count) \(count == 1 ? "file" : "files")")
+        .accessibilityLabel("\(title), \(count) \(count == 1 ? "file" : "files")")
     }
 }

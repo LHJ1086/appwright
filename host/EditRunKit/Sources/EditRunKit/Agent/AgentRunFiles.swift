@@ -52,6 +52,8 @@ public struct AgentProgressLine: Codable, Equatable, Sendable {
         case .askedQuestions(let count): "asked \(AgentFormat.count(count, "question"))"
         case .stoppedInBackground: "stopped in background"
         case .ranApp(let outcome, let ranForMs, let final, _, _, _, _, _, _, _): "\(final ? "final check" : "ran app"): \(outcome.rawValue) (\(ranForMs) ms)"
+        case .ranTests(let passed, let failed, let outcome, let running):
+            "ran tests: \(outcome.rawValue), \(passed) passed, \(failed) failed" + (running.map { " (in \($0))" } ?? "")
         case .readDesignGuide(let topic): "read design guide \(topic)"
         case .lookedUpDocs(let path, let label): "looked up docs \(path) (\(label))"
         case .assetWritten(let name, let bytes, _, _): "wrote asset \(name) (\(AgentFormat.count(bytes, "byte")))"

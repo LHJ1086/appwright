@@ -38,6 +38,13 @@ if [ "${PLATFORM_NAME:-}" = iphonesimulator ] || [ "${BUNDLE_IPHONEOS_SDK:-0}" =
 else
   rm -rf "$DEST/SDK/iphoneos"
 fi
+# Guest tests spike: Swift Testing's runtime for tests builds (scripts/spike/stage-testing.sh sim). Device builds get it
+# from the SDK fetch in Phase 1.
+if [ "${PLATFORM_NAME:-}" = iphonesimulator ] && [ -d "$DIST/testing/sim/Testing.framework" ]; then
+  rsync -a --delete "$DIST/testing/sim/" "$DEST/Testing/"
+else
+  rm -rf "$DEST/Testing"
+fi
 if [ "${PLATFORM_NAME:-}" = iphonesimulator ]; then
   cp "$DIST/resource-dir/libclang_rt.iossim.a" "$DEST/ResourceDir/"
   rsync -a --delete "$DIST/slice/iphonesimulator/" "$DEST/SDK/iphonesimulator/"

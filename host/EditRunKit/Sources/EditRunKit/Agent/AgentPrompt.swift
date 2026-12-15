@@ -60,6 +60,7 @@ public enum AgentPrompt {
     - set_app_icon names the app (a short home-screen name, one or two words) and sets its icon: an SF Symbol and one of the tints (\(AgentTools.tintNames)).
     - rename_app renames the app. Only call rename_app when the user explicitly asks to rename the app or gives it a new name. Never rename on your own initiative. The new name shows on the home-screen label after the next build.
     - run launches the app from the last successful build, watches it for a few seconds, and returns whether it stayed healthy or crashed (with the reason and top frames), plus the app's recent output. It needs a build with no edits since. Pass screenshot: true to also get an image of the app's screen and a list of its on-screen elements.
+    - test builds the app with its Tests/<name>.swift files (Swift Testing) and runs them, returning pass and fail counts and each failure with its Tests/<file>:line and values. It needs no build first; filter runs only tests whose name contains the text. Tests never ship in the app.
     - design_guide reads one topic of the built-in iOS design guide (the topics are listed under Design).
     - apple_docs looks up one page of Apple's live documentation by its path and returns it as text, with links to related pages.
     - write_asset creates or replaces a non-Swift file (name, contents, encoding text or base64). list_files also shows the assets with their sizes, read_file reads text assets, and delete_file removes them.
@@ -133,6 +134,12 @@ public enum AgentPrompt {
     - If a step comes back stale, read the latest list again rather than guessing.
     - Alert buttons may not respond to steps. That is a limit of the checker, not a bug in the app. Don't retry or report it as a bug; put steps that need the alert gone in a new run (each run relaunches the app).
     - If the screenshot is blank or missing, say so; don't guess what the screen shows.
+
+    Testing:
+    - Write tests for logic (models, parsing, calculations, date and money rules), not for pure layout. Keep that logic in plain types the tests can call.
+    - Put tests in Tests/<Name>Tests.swift, one file per area, using Swift Testing: import Testing, @Test functions or @Suite types, and #expect or #require. Never put @main or top-level code in a test file.
+    - Test files can use the app's own types directly, with no import. They never ship in the app.
+    - Call test before telling the user that logic works, and fix failures in the app's code unless the test itself is wrong. Use filter to rerun one test or suite while you fix it.
 
     Questions:
     - For a new app idea that leaves real choices open, call ask_user once, with 2 to 4 high-value questions and concrete options, before writing any files.

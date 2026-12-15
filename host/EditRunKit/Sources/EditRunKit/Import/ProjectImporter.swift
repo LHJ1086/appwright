@@ -71,6 +71,9 @@ public struct ProjectImporter {
         for source in plan.sources {
             try copy(source.path, from: tree, to: try Self.url(source.name, under: directory, allowsFolders: false))
         }
+        for test in plan.tests {
+            try copy(test.path, from: tree, to: try Self.url(test.name, under: directory, allowsFolders: true))
+        }
         let assets = directory.appendingPathComponent(ProjectAssetStore.folderName)
         for asset in plan.assets {
             try copy(asset.path, from: tree, to: try Self.url(asset.name, under: assets, allowsFolders: true))

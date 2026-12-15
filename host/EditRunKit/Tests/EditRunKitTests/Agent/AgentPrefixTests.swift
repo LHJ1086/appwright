@@ -136,6 +136,21 @@ private func freshStore() throws -> (ProjectStore, Project) {
         #expect(next.requests.first?.system == old.system)
     }
 
+    @Test func aThreadFrozenBeforeTheTestToolNeverOffersIt() async throws {
+        let (store, project) = try freshStore()
+        let old = AgentPrefix(system: AgentPrompt.system, tools: AgentPrefix.current.tools.filter { $0.name != "test" })
+        let (chat, first) = makeChat(firstRequest(), store: store, project: project, prefix: { old })
+        try await chat.send("make a counter", model: "claude-sonnet-5-5")
+        let before = try wire(try #require(first.requests.last))
+
+        let (updated, next) = makeChat([makeTurn([.text("ok")], .endTurn)], store: store, project: project)
+        try await updated.send("tweak it", model: "claude-sonnet-5-5")
+        let after = try wire(try #require(next.requests.first))
+        #expect(after.tools == before.tools, "the frozen tools replay byte for byte")
+        #expect(after.system == before.system)
+        #expect(next.requests.first?.tools.contains { $0.name == "test" } == false)
+    }
+
     @Test func aThreadFileWithoutAPrefixStillLoadsAndUsesTheCurrentOne() async throws {
         let (store, project) = try freshStore()
         let (chat, _) = makeChat(firstRequest(), store: store, project: project)

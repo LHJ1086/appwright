@@ -37,7 +37,9 @@ API_AVAILABLE(ios(16.0))
 // ondeviceswift P-10: shotAtMs (nil for none) asks the guest to capture its screen that many ms after it starts.
 // ondeviceswift P-11: agentCheck asks the guest to watch logs, hangs and memory; agentAccessibility (only with agentCheck)
 // to turn on application accessibility. Agent check runs only, never the user's own runs.
-- (instancetype)initWithBundleId:(NSString*)bundleId dataUUID:(NSString*)dataUUID runId:(NSString*)runId shotAtMs:(NSNumber * _Nullable)shotAtMs agentCheck:(BOOL)agentCheck agentAccessibility:(BOOL)agentAccessibility delegate:(id<AppSceneViewControllerDelegate>)delegate;
+// ondeviceswift P-13: testRun asks the guest's generated main to run its Swift Testing tests (testFilter: one test or
+// suite, or nil for all) instead of the app.
+- (instancetype)initWithBundleId:(NSString*)bundleId dataUUID:(NSString*)dataUUID runId:(NSString*)runId shotAtMs:(NSNumber * _Nullable)shotAtMs agentCheck:(BOOL)agentCheck agentAccessibility:(BOOL)agentAccessibility testRun:(BOOL)testRun testFilter:(NSString * _Nullable)testFilter delegate:(id<AppSceneViewControllerDelegate>)delegate;
 - (void)setBackgroundNotificationEnabled:(bool)enabled;
 - (void)updateFrameWithSettingsBlock:(void (^)(UIMutableApplicationSceneSettings *settings))block;
 - (void)updateSettingsWithBlock:(void(^)(UIMutableApplicationSceneSettings *settings))block;

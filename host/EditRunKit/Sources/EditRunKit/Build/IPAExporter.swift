@@ -7,6 +7,8 @@ public enum ExportError: Error, Equatable, LocalizedError {
     case needsRebuild
     /// The executable being exported is not a plain `MH_EXECUTE`. The pristine snapshot should always be one.
     case notStandalone
+    /// The bundle carries Swift Testing: a tests build, which is never shipped.
+    case includesTests
     case failed(String)
 
     /// One line for the sheet. Never carries a path.
@@ -15,6 +17,7 @@ public enum ExportError: Error, Equatable, LocalizedError {
         case .needsBuild: RunLinkError.needsBuildMessage
         case .needsRebuild: "Build this app again to export it."
         case .notStandalone: "The saved build isn't a standalone app."
+        case .includesTests: "The saved build includes tests. Build the app again, then export."
         case .failed(let reason): "Couldn't export: \(reason)"
         }
     }
@@ -104,6 +107,10 @@ public struct IPAExporter: Sendable {
             throw ExportError.failed("the app's Info.plist has no executable")
         }
         try Self.requireStandalone(app: app, executable: executable)
+        let testing = TestingEmbed.always.map { "\(provisional)/Frameworks/\($0)" }
+        if walked.contains(where: { entry in testing.contains { entry.path == $0 || entry.path.hasPrefix($0 + "/") } }) {
+            throw ExportError.includesTests
+        }
         let bundleName = ExportName.safe(appName) ?? ExportName.safe(executable) ?? "App"
         let prefix = "Payload/\(bundleName).app"
 

@@ -109,7 +109,7 @@ actor BuildService {
 
     /// Never queues: a second call while a build runs returns `.busy` immediately.
     /// `progress` fires when a phase begins (from the build thread); `log` gets each log line.
-    func build(projectID: UUID, buildNumber: Int,
+    func build(projectID: UUID, buildNumber: Int, mode: BuildMode = .app,
                progress: @escaping @Sendable (BuildPhase) -> Void = { _ in },
                packageProgress: @escaping @Sendable (PackageBuildProgress) -> Void = { _ in },
                log: @escaping @Sendable (String) -> Void = { _ in }) async -> BuildOutcome {
@@ -122,14 +122,15 @@ actor BuildService {
         let outcome: BuildOutcome = await withCheckedContinuation { continuation in
             Thread.detachNewThread {
                 let outcome = ToolchainLock.withLock {
-                    pipeline.run(projectID: projectID, buildNumber: buildNumber, progress: progress,
+                    pipeline.run(projectID: projectID, buildNumber: buildNumber, mode: mode, progress: progress,
                                      packageProgress: packageProgress, log: log)
                 } ?? BuildPipeline.early(.busy, "The compiler is busy (a Lab run is in progress).",
                                          projectID: projectID, buildNumber: buildNumber)
                 continuation.resume(returning: outcome)
             }
         }
-        pipeline.recordLastBuild(outcome)
+        // LastBuild (and the project's "Built #N" line) describes the app; a tests build leaves it alone.
+        if !mode.isTests { pipeline.recordLastBuild(outcome) }
         return outcome
     }
 }
@@ -157,7 +158,7 @@ struct BuildPipeline: Sendable {
                      footprintBeforeBytes: footprint, footprintAfterBytes: footprint, runIndexInProcess: 0, runDirectory: nil)
     }
 
-    func run(projectID: UUID, buildNumber: Int, progress: @Sendable (BuildPhase) -> Void,
+    func run(projectID: UUID, buildNumber: Int, mode: BuildMode = .app, progress: @Sendable (BuildPhase) -> Void,
              packageProgress: @escaping @Sendable (PackageBuildProgress) -> Void = { _ in },
              log: @escaping @Sendable (String) -> Void) -> BuildOutcome {
         let fm = FileManager.default
@@ -206,7 +207,13 @@ struct BuildPipeline: Sendable {
             fm.createFile(atPath: logURL.path, contents: nil)
             try? fm.removeItem(at: work)
             try fm.createDirectory(at: work, withIntermediateDirectories: true)
-            sources = try store.snapshotSources(of: projectID, to: snapshotDir)
+            var snapshot = try store.snapshotSources(of: projectID, to: snapshotDir, mode: mode)
+            if mode.isTests {
+                let main = snapshotDir.appendingPathComponent(BuildMode.testMainFileName)
+                try GuestTestMain.source().write(to: main, atomically: true, encoding: .utf8)
+                snapshot.append(main)
+            }
+            sources = snapshot
         } catch {
             return fail(.setupFailed, "Snapshot failed: \(error.localizedDescription)", module: module)
         }
@@ -223,16 +230,19 @@ struct BuildPipeline: Sendable {
         do {
             frontendArgs = try BuildArgs.frontend(sources: sources, moduleName: module, env: env, output: object,
                                                   importPaths: plan.appImportPaths, extraFlags: plan.appClangFlags,
-                                                  settings: project.build)
+                                                  settings: project.build, mode: mode)
         } catch { return fail(.setupFailed, error.localizedDescription, module: module) }
-        let linkArgs = BuildArgs.link(objects: [object] + plan.objectPaths, output: output, env: env)
+        let linkArgs = BuildArgs.link(objects: [object] + plan.objectPaths, output: output, env: env, mode: mode)
 
         // Same sources and toolchain as the last successful build: skip the compiler and reuse its executable.
         let digest = SourceDigest.compute(
-            files: sources.compactMap { url in (try? Data(contentsOf: url)).map { (url.lastPathComponent, $0) } },
+            files: sources.compactMap { url in
+                (try? Data(contentsOf: url)).map { (String(url.path.dropFirst(snapshotDir.path.count + 1)), $0) }
+            },
             salt: digestSalt(module: module, bundleID: project.bundleID, args: frontendArgs + linkArgs)
                 + (plan.isEmpty ? [] : ["packages"] + plan.digestSalt))
-        let reuse = BuildReuse.decide(digest: digest, last: try? store.lastBuild(projectID), projectDirectory: projectDir,
+        // A tests build never reuses, and never leaves its executable for an app build to reuse.
+        let reuse = mode.isTests ? .compile : BuildReuse.decide(digest: digest, last: try? store.lastBuild(projectID), projectDirectory: projectDir,
                                       executableExists: { fm.fileExists(atPath: $0.path) })
 
         echo("build #\(buildNumber) \(project.name) → module \(module) (run \(runIndex) in this process)")
@@ -244,6 +254,11 @@ struct BuildPipeline: Sendable {
         var guest: GuestPackage?
         var status = BuildStatus.succeeded
         var message: String?
+        // A test file named like an app file would be a second file of that name in one module: say so plainly.
+        if mode.isTests {
+            let clashes = TestsRules.nameClashes(appFiles: project.fileOrder, testFiles: (try? store.testFiles(of: projectID)) ?? [])
+            if !clashes.isEmpty { status = .compileFailed; diagnostics = clashes }
+        }
 
         var compileSkipped = false
         var executablePath: String?
@@ -281,6 +296,7 @@ struct BuildPipeline: Sendable {
             phases.append(PhaseTiming(phase: .frontend, milliseconds: frontend.milliseconds + packageStages.milliseconds))
             let frontendLog = (try? String(contentsOf: logURL, encoding: .utf8)) ?? ""
             diagnostics = DiagnosticsParser.parse(log: frontendLog, snapshotDir: snapshotDir.path)
+            if mode.isTests { diagnostics = TestsRules.mapDiagnostics(diagnostics) }
             if frontend.exitCode != 0 || diagnostics.contains(where: { $0.severity == .error }) {
                 status = .compileFailed
                 if !diagnostics.contains(where: { $0.severity == .error }) {
@@ -303,7 +319,7 @@ struct BuildPipeline: Sendable {
                 if link.exitCode != 0 {
                     status = otc_link_can_run_again() == 0 ? .needsRestart : .linkFailed
                     message = status == .needsRestart ? Self.relinkMessage : "Link failed (code \(link.exitCode)). See log.txt."
-                } else {
+                } else if !mode.isTests {
                     executablePath = keepExecutable(work.appendingPathComponent("out"), named: module, in: projectDir)
                 }
             }
@@ -316,14 +332,18 @@ struct BuildPipeline: Sendable {
                 try? fm.removeItem(at: runDir.appendingPathComponent(name))
                 try? fm.copyItem(at: work.appendingPathComponent(name), to: runDir.appendingPathComponent(name))
             }
-            let spec = GuestSpec(name: module, bundleId: project.bundleID,
+            // A tests build installs in its own slot, never over the user's app (BuildMode.testsBundleID).
+            let spec = GuestSpec(name: module, bundleId: mode.isTests ? BuildMode.testsBundleID(for: project.bundleID) : project.bundleID,
                                  displayName: "\(project.displayName) #\(buildNumber)", buildNumber: buildNumber, target: target, minOS: env.minOS)
             let packaged = BuildPhaseTimer.measure {
                 Result {
                     try GuestPackager().package(executable: runDir.appendingPathComponent("out"), spec: spec,
                                                 assets: store.assetStore(for: projectID).list().map {
                                                     ($0.name, store.assetStore(for: projectID).directory.appendingPathComponent($0.name))
-                                                }, resourceBundles: plan.resourceBundles, into: runDir)
+                                                }, resourceBundles: plan.resourceBundles,
+                                                frameworks: try testingFrameworks(mode: mode, env: env,
+                                                                                  executable: runDir.appendingPathComponent("out")),
+                                                into: runDir)
                 }
             }
             phases.append(PhaseTiming(phase: .package, milliseconds: packaged.milliseconds))
@@ -360,6 +380,15 @@ struct BuildPipeline: Sendable {
                                    compiledPackages: packageStages.compiled.isEmpty ? nil : packageStages.compiled)
         write(outcome, stages: stages, to: runDir)
         return outcome
+    }
+
+    /// What a tests build's guest carries in `Frameworks/`; nothing for an app build.
+    private func testingFrameworks(mode: BuildMode, env: BuildEnvironment, executable: URL) throws -> [URL] {
+        guard mode.isTests, let dir = env.testingFrameworksPath.map(URL.init(fileURLWithPath:)) else { return [] }
+        let available = try FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)
+            + env.testingSupportPaths.map(URL.init(fileURLWithPath:))
+        return try TestingEmbed.items(executable: Data(contentsOf: executable), available: available)
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
     }
 
     /// Persists the one-line result shown in the project list; failures to persist are logged by the caller's UI only.

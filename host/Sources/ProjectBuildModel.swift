@@ -128,6 +128,46 @@ final class ProjectBuildModel {
         return await withLaunchPhase(outcome)
     }
 
+    /// A tests build (`BuildMode.tests`) for the agent's `test` tool. It holds the build slot like any build, but leaves
+    /// the app's latest outcome, diagnostics and launch state alone: tests never change what Run would launch.
+    /// Nil when refused up front (a build is running, or a restart is required).
+    func buildTests(projectID: UUID, onPhase: (@MainActor (BuildPhase) -> Void)? = nil) async -> BuildOutcome? {
+        guard canBuild else {
+            if needsRestart { notice = BuildPipeline.relinkMessage }
+            return nil
+        }
+        state = .building(.frontend)
+        packageProgress = nil
+        await flushPendingEdits?()
+        let outcome = await service.build(
+            projectID: projectID, buildNumber: nextBuildNumber(), mode: .tests,
+            progress: { phase in Task { @MainActor [weak self] in self?.phaseReached(phase); onPhase?(phase) } },
+            packageProgress: { step in Task { @MainActor [weak self] in self?.packageStepReached(step) } },
+            log: { line in Task { @MainActor [weak self] in self?.appendLog(line) } })
+        state = .idle
+        packageProgress = nil
+        if outcome.status == .needsRestart { needsRestart = true }
+        return outcome
+    }
+
+    /// Runs a tests build's guest in test mode; see `GuestLauncher.launchTests`.
+    func launchTests(build outcome: BuildOutcome, filter: String?,
+                     onLaunchID: @escaping (Int) -> Void, onStarted: @escaping @Sendable () -> Void) async -> TestGuestEnd {
+        guard let guest = outcome.guest, let runDirectory = outcome.runDirectory.map(URL.init(fileURLWithPath:)) else {
+            return TestGuestEnd(kind: .launchFailed("the tests build has no app to run"), events: nil, phases: TestLaunchPhases())
+        }
+        launchesInFlight += 1
+        defer { launchesInFlight -= 1 }
+        let end = await launcher.launchTests(guest: guest, projectID: outcome.projectID, runDirectory: runDirectory,
+                                             filter: filter, onLaunchID: onLaunchID, onStarted: onStarted)
+        appendLog("tests launch: \(end.kind)")
+        return end
+    }
+
+    /// Stops tests launch `launchID` (the `test` tool's time budget ran out, or the agent was stopped), and nothing else:
+    /// an app the user opened meanwhile keeps running.
+    func stopTests(launchID: Int) async { _ = await launcher.stopLaunch(launchID) }
+
     /// Launches the latest build if it succeeded and no launch has run for it yet.
     func launchLastBuild() async {
         guard !isBuilding, launchEligibility.isEligible, let outcome = lastOutcome, outcome.succeeded,

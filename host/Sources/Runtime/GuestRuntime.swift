@@ -24,8 +24,19 @@ struct GuestLaunchSpec: Equatable, Sendable {
     /// Set only for the agent's checks, never for the user's own runs: see `GuestAgentCheck`.
     let agentCheck: GuestAgentCheck?
 
+    /// Set only for the agent's `test` tool on a tests build (P-13): the guest runs its tests instead of the app and
+    /// shows no scene, so the launch doesn't wait for one.
+    var testRun: GuestTestRun? = nil
+
     /// The guest turns on application accessibility so SwiftUI builds its elements (`osw_act_enable_accessibility`).
     var agentAccessibility: Bool { agentCheck?.readsElements == true }
+}
+
+/// A tests launch (guest tests spike, P-13): run every test, or only `filter`.
+struct GuestTestRun: Equatable, Sendable {
+    let filter: String?
+    /// Where the guest's generated main writes Swift Testing's events, in its capture folder (P-13 sets the path).
+    static let eventsFileName = "tests-events.jsonl"
 }
 
 /// What an agent check asks of the guest beyond a plain launch. Every check watches Logger entries, main-thread hangs

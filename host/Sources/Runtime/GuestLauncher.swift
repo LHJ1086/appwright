@@ -96,6 +96,8 @@ final class GuestLauncher {
     @ObservationIgnored private var signedBundles: Set<String> = []
     /// Tags session events. Build numbers repeat across projects, so they can't tell a late exit from a new guest's.
     @ObservationIgnored private var generation = 0
+    /// Launches stopped by their owner (`stopLaunch`) before their guest started: they must never start it.
+    @ObservationIgnored private var cancelledLaunches: Set<Int> = []
     /// Launches in flight (registered when requested, so queued ones count) and removals under way, by project.
     @ObservationIgnored private var claims = ProjectLaunchClaims()
     /// Every launched guest's controller until its exit is confirmed, by launch ID. A guest replaced before it
@@ -119,6 +121,10 @@ final class GuestLauncher {
         let tapStartedAt: ContinuousClock.Instant?
         var launchedAt: ContinuousClock.Instant?
         var isResolved = false
+        /// A tests launch: told once when the guest process is up (its time budget starts then).
+        var onStarted: (@Sendable () -> Void)?
+        /// Launch request to guest process start, in ms.
+        var launchToStartMs: Double?
     }
 
     init(runtime: any GuestRuntime, certificate: @escaping @MainActor () -> ImportedCertificate?,
@@ -215,11 +221,12 @@ final class GuestLauncher {
     @discardableResult
     func launch(guest: GuestPackage, projectID: UUID, runDirectory: URL,
                 editStartedAt: ContinuousClock.Instant?, shotAtMs: Int? = nil,
-                agentCheck: GuestAgentCheck? = nil) async -> GuestLaunchRecord {
+                agentCheck: GuestAgentCheck? = nil, testRun: GuestTestRun? = nil,
+                onStarted: (@Sendable () -> Void)? = nil) async -> GuestLaunchRecord {
         let root = installRoot
         let request = LaunchRequest(source: .build, projectID: projectID, bundleId: guest.bundleId, build: guest.buildNumber,
                                     runDirectory: runDirectory, editStartedAt: editStartedAt, tapStartedAt: nil, shotAtMs: shotAtMs,
-                                    agentCheck: agentCheck)
+                                    agentCheck: agentCheck, testRun: testRun, onStarted: onStarted)
         return await run(request) {
             do {
                 let installed = try GuestInstaller(root: root)
@@ -229,6 +236,46 @@ final class GuestLauncher {
                 throw ResolveFailure(message: "install failed: \(error)")
             }
         }
+    }
+
+    /// Runs a tests build's guest in test mode (P-13) and returns once it has ended, with its event stream (also copied
+    /// to the run folder as `tests-events.jsonl`) and install, sign and launch times. The guest installs in its own slot
+    /// (`BuildMode.testsBundleID`). The time budget is the caller's (`TestRun`), which stops this launch alone: `onLaunchID` hands it the ID for
+    /// `stopLaunch`. A launch that replaced it mid-run makes the end `.interrupted`.
+    /// A guest that was running when this launch began is stopped for it, and the end says so (`stoppedRunningApp`).
+    func launchTests(guest: GuestPackage, projectID: UUID, runDirectory: URL, filter: String?,
+                     onLaunchID: @escaping (Int) -> Void, onStarted: @escaping @Sendable () -> Void) async -> TestGuestEnd {
+        let request = LaunchRequest(source: .build, projectID: projectID, bundleId: guest.bundleId, build: guest.buildNumber,
+                                    runDirectory: runDirectory, editStartedAt: nil, tapStartedAt: nil,
+                                    testRun: GuestTestRun(filter: filter), onStarted: onStarted, onLaunchID: onLaunchID)
+        // One guest runs at a time: a running app (the user's) is stopped to make room for the tests guest.
+        let stoppedRunningApp = runtime.isRunning
+        let root = installRoot
+        let record = await run(request) {
+            do {
+                let installed = try GuestInstaller(root: root)
+                    .install(app: URL(fileURLWithPath: guest.appPath), bundleId: guest.bundleId)
+                return Resolved(guest: installed, build: guest.buildNumber, logLine: "installed \(installed.folderName)")
+            } catch {
+                throw ResolveFailure(message: "install failed: \(error)")
+            }
+        }
+        await awaitCapture()
+        let ours = context?.runDirectory == runDirectory ? context : nil
+        let final = ours?.record ?? record
+        let events = ours?.captureDirectory.flatMap { try? Data(contentsOf: $0.appendingPathComponent(GuestTestRun.eventsFileName)) }
+        if let events { try? events.write(to: runDirectory.appendingPathComponent(GuestTestRun.eventsFileName), options: .atomic) }
+        let phases = TestLaunchPhases(installMs: final.installMs, signMs: final.signMs, launchMs: ours?.launchToStartMs)
+        let kind: TestGuestEnd.Kind
+        switch final.outcome {
+        // A tests guest exits on its own, which the session counts as a crash; only a crash report makes it one.
+        case .crashed: kind = final.crash.map { .crashed($0) } ?? .exited(code: nil)
+        case .replaced: kind = .interrupted
+        case .stopped, .launched: kind = .exited(code: nil)
+        case .launchFailed, .signFailed, .signatureRejected, .certificateMissing, .extensionMissing:
+            kind = .launchFailed(final.detail ?? final.outcome.rawValue)
+        }
+        return TestGuestEnd(kind: kind, events: events, phases: phases, stoppedRunningApp: stoppedRunningApp)
     }
 
     /// Launches an app that is already installed (the Apps home screen): no build, no reinstall. Same preflight, sign
@@ -285,6 +332,11 @@ final class GuestLauncher {
         // A request may have been made during the exit wait; nothing suspends between this check and the uninstall.
         if claims.hasPendingLaunch(for: projectID) { throw RemoveError.launchInProgress }
         signedBundles.remove(bundleId)
+        // The project's tests slot goes with it (absent unless the agent ran tests). First, so a missing app slot
+        // can't leave it behind.
+        let testsSlot = BuildMode.testsBundleID(for: bundleId)
+        signedBundles.remove(testsSlot)
+        _ = try? GuestInstaller(root: installRoot).uninstall(bundleId: testsSlot)
         return try GuestInstaller(root: installRoot).uninstall(bundleId: bundleId)
     }
 
@@ -315,6 +367,13 @@ final class GuestLauncher {
             tick: { try? await Task.sleep(for: Self.exitPollInterval) })
     }
 
+    /// Stops launch `launchID` only, and waits until its guest is gone; any other launch (the user's app) is left
+    /// alone. A launch that hasn't started its guest yet is marked so it never does. False if the exit didn't confirm.
+    func stopLaunch(_ launchID: Int) async -> Bool {
+        if launchID == generation || isLive(launchID) { cancelledLaunches.insert(launchID) }
+        return await stopAndConfirm(launchID) == .confirmed
+    }
+
     /// Stops the guest of the latest launch and waits until it is gone. False if it did not confirm in time.
     /// For callers that own the guest they launched (the agent's app check).
     func stopLatestAndWait() async -> Bool {
@@ -338,6 +397,12 @@ final class GuestLauncher {
         var shotAtMs: Int? = nil
         /// See `GuestLaunchSpec.agentCheck`.
         var agentCheck: GuestAgentCheck? = nil
+        /// See `GuestLaunchSpec.testRun`.
+        var testRun: GuestTestRun? = nil
+        /// See `Context.onStarted`.
+        var onStarted: (@Sendable () -> Void)? = nil
+        /// Told the launch's ID as soon as it has one, so its owner can stop exactly this launch (`stopLaunch`).
+        var onLaunchID: ((Int) -> Void)? = nil
     }
 
     private struct Resolved {
@@ -363,7 +428,8 @@ final class GuestLauncher {
         generation += 1
         let launchID = generation
         claims.request(generation: launchID, projectID: request.projectID)
-        defer { claims.finish(generation: launchID) }
+        defer { claims.finish(generation: launchID); cancelledLaunches.remove(launchID) }
+        request.onLaunchID?(launchID)
         apply(.launchRequested(build: launchID))
         let waited = await waitForPreviousGuest()
         // A newer launch may have taken over while we waited: it owns the context now.
@@ -377,10 +443,12 @@ final class GuestLauncher {
                                        source: request.source, redactor: redactor)
         let log = GuestLaunchLog(runDirectory: request.runDirectory, redactor: redactor)
         context = Context(generation: launchID, record: record, log: log, projectID: request.projectID,
-                          runDirectory: request.runDirectory, editStartedAt: request.editStartedAt, tapStartedAt: request.tapStartedAt)
+                          runDirectory: request.runDirectory, editStartedAt: request.editStartedAt, tapStartedAt: request.tapStartedAt,
+                          onStarted: request.onStarted)
         // `fail` needs the context, so this is the first point it can run. Before any install or sign.
         if claims.isRemoving(request.projectID) { return fail(launchID, .launchFailed, Self.beingDeletedMessage) }
         if waited == .timedOut { return abandon(launchID, "The previous app did not exit. Try again in a moment.") }
+        if cancelledLaunches.contains(launchID) { return fail(launchID, .stopped, "stopped before it started") }
 
         let preflight = LaunchPreflight.check(requiresCertificate: runtime.requiresCertificate,
                                               hasCertificate: certificate() != nil,
@@ -407,9 +475,10 @@ final class GuestLauncher {
         log.line(resolved.logLine)
         let installed = resolved.guest
 
-        let force = !signedBundles.contains(request.bundleId)
+        let force = SignPolicy.forcesSign(bundleId: request.bundleId, alreadySigned: signedBundles.contains(request.bundleId))
         let signed = await runtime.sign(installed, force: force)
         guard isPreparing(launchID) else { return currentRecord(launchID) }
+        if cancelledLaunches.contains(launchID) { return fail(launchID, .stopped, "stopped before it started") }
         update {
             $0.signMs = signed.signMilliseconds
             $0.verifyMs = signed.verifyMilliseconds
@@ -424,7 +493,7 @@ final class GuestLauncher {
 
         started = clock.now
         context?.launchedAt = started
-        let spec = captureSpec(for: installed, shotAtMs: request.shotAtMs, agentCheck: request.agentCheck)
+        let spec = captureSpec(for: installed, shotAtMs: request.shotAtMs, agentCheck: request.agentCheck, testRun: request.testRun)
         context?.captureDirectory = spec.captureDirectory
         pruneCaptureFolders(of: installed)
         startNotifyWatch(directory: spec.captureDirectory, projectID: request.projectID)
@@ -435,8 +504,11 @@ final class GuestLauncher {
         guestController = controller
         runningProjectID = request.projectID
         startHiddenPoll(launchID: launchID)
-        apply(.controllerReady(build: launchID))
-        await waitForResolution(launchID)
+        apply(.controllerReady(build: launchID, resolvesOnExit: request.testRun != nil))
+        // A tests run resolves only when its guest ends (`TestRun` owns the time budget once it starts); it may show no
+        // scene, so the cap is on the process starting instead.
+        await waitForResolution(launchID, timeout: firstSceneTimeout,
+                                onTimeout: request.testRun == nil ? .firstSceneTimedOut(build: launchID) : .startTimedOut(build: launchID))
         return currentRecord(launchID)
     }
 
@@ -446,6 +518,12 @@ final class GuestLauncher {
         switch event {
         case .started(let pid):
             context?.log.line("guest started pid=\(pid)")
+            if context?.generation == launchID {
+                let launchedAt = context?.launchedAt
+                context?.launchToStartMs = launchedAt.map { $0.duration(to: .now).milliseconds }
+                context?.onStarted?()
+                context?.onStarted = nil
+            }
             apply(.started(build: launchID))
         case .firstScene:
             apply(.firstScene(build: launchID))
@@ -550,12 +628,13 @@ final class GuestLauncher {
         var problems: [String] = []
     }
 
-    private func captureSpec(for installed: InstalledGuest, shotAtMs: Int?, agentCheck: GuestAgentCheck?) -> GuestLaunchSpec {
+    private func captureSpec(for installed: InstalledGuest, shotAtMs: Int?, agentCheck: GuestAgentCheck?,
+                             testRun: GuestTestRun? = nil) -> GuestLaunchSpec {
         let runId = UUID().uuidString
         let container = GuestCaptureLocation.container(installRoot: installRoot, dataUUID: installed.dataUUID)
         return GuestLaunchSpec(guest: installed, runId: runId,
                                captureDirectory: GuestCaptureLocation.directory(container: container, runId: runId),
-                               shotAtMs: shotAtMs, agentCheck: agentCheck)
+                               shotAtMs: shotAtMs, agentCheck: agentCheck, testRun: testRun)
     }
 
     /// Keeps the newest few launches' capture folders in the guest's container. Off the main actor.
@@ -671,13 +750,14 @@ final class GuestLauncher {
         }
     }
 
-    /// Waits for the first scene (or a failure). A guest that never shows one is failed and stopped after the cap.
-    private func waitForResolution(_ launchID: Int) async {
+    /// Waits for the launch to resolve: the first scene (or a failure), or for a tests run its end. `onTimeout` is
+    /// applied after the cap; the session ignores it once the scene showed (or, for tests, the process started).
+    private func waitForResolution(_ launchID: Int, timeout cap: Duration, onTimeout: GuestSession.Event) async {
         guard context?.generation == launchID, context?.isResolved == false else { return }
-        let timeout = Task { [weak self, firstSceneTimeout, sleep] in
-            try? await sleep(firstSceneTimeout)
+        let timeout = Task { [weak self, sleep] in
+            try? await sleep(cap)
             guard !Task.isCancelled else { return }
-            self?.apply(.firstSceneTimedOut(build: launchID))
+            self?.apply(onTimeout)
         }
         await withCheckedContinuation { waiter = $0 }
         timeout.cancel()

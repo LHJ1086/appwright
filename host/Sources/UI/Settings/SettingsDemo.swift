@@ -51,6 +51,7 @@ struct SettingsDemoScenario: ScriptedScenario {
         case sdkErrorStorage = "sdk-error-storage"
         case sdkErrorImport = "sdk-error-import"
         case sdkInstalled = "sdk-installed"
+        case sdkNeedsTesting = "sdk-needs-testing"
         case sdkInstalledRow = "sdk-installed-row"
         case sdkMissingRow = "sdk-missing-row"
         /// The list of versions (fake pins): one installed and the default, one not installed, one downloading.
@@ -92,7 +93,8 @@ struct SettingsDemoScenario: ScriptedScenario {
             case .sdkList: [.signingRuntime, .iosSDK]
             case .sdkDeleteUsed: [.signingRuntime, .iosSDK, .iosSDKVersion("27.1")]
             case .sdkDeleteDefault: [.signingRuntime, .iosSDK, .iosSDKVersion("27.2")]
-            case .sdkOutdated, .sdkDownloading, .sdkPaused, .sdkErrorSession, .sdkErrorStorage, .sdkErrorImport, .sdkInstalled:
+            case .sdkOutdated, .sdkDownloading, .sdkPaused, .sdkErrorSession, .sdkErrorStorage, .sdkErrorImport, .sdkInstalled,
+                 .sdkNeedsTesting:
                 [.signingRuntime, .iosSDK, .iosSDKVersion(Self.realVersion)]
             }
         }
@@ -121,7 +123,7 @@ struct SettingsDemoScenario: ScriptedScenario {
             case .sdkErrorSession: return [focus: .failed(.download(.sessionExpired))]
             case .sdkErrorStorage: return [focus: .failed(.download(.insufficientStorage(needed: 463_042_452, available: 118_400_000)))]
             case .sdkErrorImport: return [focus: .failed(.importing(.checksumMismatch("System/Library/Frameworks/UIKit.framework/UIKit.tbd"), version: focus))]
-            case .sdkInstalled, .sdkInstalledRow: return [focus: Self.installed]
+            case .sdkInstalled, .sdkInstalledRow, .sdkNeedsTesting: return [focus: Self.installed]
             case .sdkList:
                 return ["27.3": .missing, "27.2": Self.installed,
                         "27.1": .downloading(completed: 131_000_000, total: 308_694_968, isPaused: false)]
@@ -200,12 +202,17 @@ struct SettingsDemoScenario: ScriptedScenario {
         let catalog = SDKCatalog.Catalog(pins: pins)
         let loader = SDKIndexLoader(bundled: FileIndexSource(url: nowhere), remote: nil, pin: pins[0])
         let sizes = SDKSetupModel.Sizes(download: 308_694_968, installed: 83_102_740,
-                                        xipURL: URL(string: "https://download.developer.apple.com/Developer_Tools/Xcode_27.2/Xcode_27.2.xip")!)
+                                        xipURL: URL(string: "https://download.developer.apple.com/Developer_Tools/Xcode_27.2/Xcode_27.2.xip")!,
+                                        testingDownload: 32_125_164)
+        // An installed SDK whose Testing component isn't on disk (nothing is): Settings offers the top-up.
+        let testingPin = scene == .sdkNeedsTesting ? SDKCatalog.Pin(sdkName: "iphoneos", sdkVersion: Scene.realVersion,
+                                                                    indexSHA256: String(repeating: "1", count: 64),
+                                                                    resourceName: "iphoneos-\(Scene.realVersion)-testing") : nil
         let library = SDKLibrary(
             catalog: catalog, locator: SDKLocator(sdkRoot: nowhere, bundleResources: nowhere, catalog: catalog), buildPlatform: .device,
             defaults: SDKDefaults(storage: UserDefaults(suiteName: "sdk-demo-\(UUID().uuidString)")!, catalog: catalog),
             makeInstaller: { _, session in SDKInstaller.live(loader: loader, session: session, sdkRoot: nowhere) },
-            loadSizes: { _ in sizes }, projectsUsing: { demoUsers[$0] ?? [] }, phases: phases)
+            loadSizes: { _ in sizes }, projectsUsing: { demoUsers[$0] ?? [] }, testingPin: testingPin, phases: phases)
         if scene == .sdkMissing { library.isPresentingSetup = true }
         return library
     }

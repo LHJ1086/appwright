@@ -140,6 +140,8 @@ final class AgentChatSession {
         let setIdleTimerDisabled: @MainActor (Bool) -> Void
         /// The handler behind `run` and the final check, given this chat's builder and the current run folder.
         var makeAppRunner: (@MainActor (_ builder: any AgentBuilding, _ runFolder: @escaping @MainActor () -> URL?) -> AgentRunHandler?)?
+        /// The handler behind `test` for one project. Nil where tests aren't offered a runtime (they report unavailable).
+        var makeTestRunner: (@MainActor (_ projectID: UUID) -> AgentTestHandler)?
         var reference: AgentReference?
         /// Fetches `download_asset` files. Nil where downloads aren't offered.
         var assets: (any AssetDownloading)?
@@ -231,7 +233,8 @@ final class AgentChatSession {
                 return .current(webSearch: hasSearchKey(), buildAvailable: isBuildAvailable(settings.sdkVersion),
                                 build: .init(minOS: minimumOS(settings.sdkVersion), settings: settings))
             },
-            screenshotStore: RunsScreenshotStore(root: dependencies.runsRoot))
+            screenshotStore: RunsScreenshotStore(root: dependencies.runsRoot),
+            test: dependencies.makeTestRunner?(project.id))
         self.sink = sink
         // Nothing shows the agent sheet yet: a request that needs the app open waits until it appears.
         coordinator?.sheetVisibilityChanged(false)

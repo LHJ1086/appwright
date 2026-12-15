@@ -2,7 +2,14 @@ import Foundation
 
 public enum BuildArgsError: Error, Equatable, LocalizedError {
     case noSources
-    public var errorDescription: String? { "The project has no .swift files to build." }
+    /// A tests build needs Swift Testing's frameworks, which this install doesn't have.
+    case testingUnavailable
+    public var errorDescription: String? {
+        switch self {
+        case .noSources: "The project has no .swift files to build."
+        case .testingUnavailable: "Tests are unavailable: Swift Testing isn't installed."
+        }
+    }
 }
 
 /// Everything the arg builders need from the runtime environment (paths are plain strings).
@@ -12,17 +19,24 @@ public struct BuildEnvironment: Equatable, Sendable {
     public let linkPlatform, minOS, sdkVersion, clangRuntime: String
     /// Identifies the exact compiler that wrote `.swiftmodule` files; a cache-key input for package builds only.
     public let compilerID: String
+    /// The folder holding Testing.framework, _Testing_Foundation.framework and lib_TestingInterop.dylib; nil when absent.
+    public let testingFrameworksPath: String?
+    /// Testing runtime files outside that folder that a tests build also embeds (the interop dylib in Apple's layout).
+    public let testingSupportPaths: [String]
 
     public init(triple: String, sdk: String, resourceDir: String, moduleCachePath: String,
                 pluginServerPath: String, pluginPath: String,
                 linkPlatform: String, minOS: String, sdkVersion: String, clangRuntime: String,
-                compilerID: String = ToolchainInfo.swiftVersion) {
+                compilerID: String = ToolchainInfo.swiftVersion, testingFrameworksPath: String? = nil,
+                testingSupportPaths: [String] = []) {
         self.triple = triple; self.sdk = sdk; self.resourceDir = resourceDir
         self.moduleCachePath = moduleCachePath
         self.pluginServerPath = pluginServerPath; self.pluginPath = pluginPath
         self.linkPlatform = linkPlatform; self.minOS = minOS
         self.sdkVersion = sdkVersion; self.clangRuntime = clangRuntime
         self.compilerID = compilerID
+        self.testingFrameworksPath = testingFrameworksPath
+        self.testingSupportPaths = testingSupportPaths
     }
 }
 
@@ -54,8 +68,14 @@ public enum BuildArgs {
     /// what `swiftc -wmo -###` emits for the frontend (verified: no extra WMO flag is added).
     public static func frontend(sources: [URL], moduleName: String, env: BuildEnvironment,
                                 output: String, importPaths: [String] = [], extraFlags: [String] = [],
-                                settings: BuildSettings = .default) throws -> [String] {
+                                settings: BuildSettings = .default, mode: BuildMode = .app) throws -> [String] {
+        let sources = mode.isTests ? sources : sources.filter { !BuildMode.isTestOnly($0) }
         guard !sources.isEmpty else { throw BuildArgsError.noSources }
+        var testFlags: [String] = []
+        if mode.isTests {
+            guard let testing = env.testingFrameworksPath else { throw BuildArgsError.testingUnavailable }
+            testFlags = ["-F", testing, "-entry-point-function-name", BuildMode.appEntryPoint]
+        }
         var args = ["-c"] + sources.map(\.path)
         args += ["-target", env.triple, "-sdk", env.sdk, "-resource-dir", env.resourceDir,
                  "-module-name", moduleName, settings.optimization == .release ? "-O" : "-Onone",
@@ -66,9 +86,12 @@ public enum BuildArgs {
                  // swiftc's driver passes this; the bare frontend defaults it off, hiding SwiftUI overlays (VideoPlayer, Map).
                  "-enable-cross-import-overlays"]
         args += settings.customFlags.flatMap { ["-D", $0] }
-        if !sources.contains(where: { $0.lastPathComponent == "main.swift" }) { args.append("-parse-as-library") }
+        // Only the app's own main.swift makes this a top-level-code module; a test file named main.swift doesn't.
+        if !sources.contains(where: { $0.lastPathComponent == "main.swift" && !BuildMode.isTestOnly($0) }) {
+            args.append("-parse-as-library")
+        }
         args += importPaths.flatMap { ["-I", $0] }
-        args += extraFlags
+        args += extraFlags + testFlags
         args += ["-in-process-plugin-server-path", env.pluginServerPath, "-plugin-path", env.pluginPath]
         args += ["-o", output]
         return args
@@ -95,10 +118,14 @@ public enum BuildArgs {
         link(objects: [object], output: output, env: env)
     }
 
-    public static func link(objects: [String], output: String, env: BuildEnvironment) -> [String] {
-        ["-arch", "arm64", "-platform_version", env.linkPlatform, env.minOS, env.sdkVersion,
+    /// A tests build also links Swift Testing, found in the guest's own `Frameworks/` at run time.
+    public static func link(objects: [String], output: String, env: BuildEnvironment, mode: BuildMode = .app) -> [String] {
+        let testing = mode.isTests ? env.testingFrameworksPath.map {
+            ["-F", $0, "-framework", "Testing", "-rpath", "@executable_path/Frameworks"]
+        } ?? [] : []
+        return ["-arch", "arm64", "-platform_version", env.linkPlatform, env.minOS, env.sdkVersion,
          "-syslibroot", env.sdk, "-L\(env.sdk)/usr/lib/swift", "-rpath", "/usr/lib/swift"]
-            + objects + ["-lSystem", env.clangRuntime, "-fixup_chains",
+            + objects + testing + ["-lSystem", env.clangRuntime, "-fixup_chains",
          "-headerpad_max_install_names", "-adhoc_codesign", "-o", output]
     }
 }

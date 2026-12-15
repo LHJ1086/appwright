@@ -23,4 +23,22 @@ import Testing
         #expect(prefix.system.contains("iOS SDK"))
         #expect(!AgentPrefix.current(webSearch: false, buildAvailable: true).system.contains("iOS SDK isn't installed"))
     }
+
+    @Test func testIsOfferedWithTheSDKOnlyAndIsTheLastStrictTool() {
+        #expect(AgentTools.specs(webSearch: false).contains { $0.name == "test" })
+        #expect(!AgentTools.specs(webSearch: false, buildAvailable: false).contains { $0.name == "test" })
+        #expect(AgentTools.strictToolPriority.last == "test")
+        #expect(AgentTools.strictToolNames.count <= ClaudeRequest.maxStrictTools - 2)
+    }
+
+    @Test func everyStrictToolStaysStrictWithTestAdded() throws {
+        for specs in [AgentTools.specs(webSearch: true), AgentTools.specs(webSearch: false)] {
+            let request = try ClaudeRequest.make(apiKey: "sk-test", model: .sonnet, system: "s", messages: [AgentMessage(role: .user, content: [.text("x")])], tools: specs)
+            let body = try JSONValue.parse(try #require(request.httpBody))
+            guard case .array(let encoded)? = body["tools"] else { Issue.record("no tools"); return }
+            let strict = Set(encoded.filter { $0["strict"] == .bool(true) }.compactMap { $0["name"]?.stringValue })
+            let offered = Set(specs.map(\.name))
+            #expect(strict == AgentTools.strictToolNames.intersection(offered), "nothing demoted by the schema budget")
+        }
+    }
 }

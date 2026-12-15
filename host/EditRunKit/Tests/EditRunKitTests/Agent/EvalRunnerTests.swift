@@ -355,3 +355,63 @@ private final class SwitchingBuilder: AgentBuilding, @unchecked Sendable {
         #expect(decoded.results[0].runFolder == "x-agent-P")
     }
 }
+
+/// D5: logic prompts are judged by a hidden oracle after the agent finishes.
+@MainActor @Suite struct EvalOracleRunTests {
+    /// The agent writes a test, runs it, and finishes; then the eval drops its hidden oracle into Tests/, runs only that
+    /// suite, and takes it out again.
+    @Test func anOraclePromptIsJudgedByItsHiddenTestsAfterTheAgentFinishes() async throws {
+        let store = makeStore()
+        let prompt = try #require(EvalPrompts.all.last)
+        let write = ContentBlock.toolUse(id: "w", name: "write_file", input: try? JSONValue.parse(#"{"name":"Tests/DateTests.swift","contents":"import Testing\n"}"#),
+                                         rawInput: "")
+        let test = ContentBlock.toolUse(id: "t", name: "test", input: try? JSONValue.parse("{}"), rawInput: "{}")
+        let usage = TokenUsage(input: 10, output: 10)
+        let agent: [ScriptedBackend.Step] = [
+            .turn(AgentTurn(content: [write, test], stopReason: .toolUse, usage: usage, servedModel: "claude-haiku-5-5")),
+        ] + steps(builds: 1)
+        var calls: [(filter: String?, oracleThere: Bool)] = []
+        let oracle = try #require(EvalOracle.oracle(for: prompt))
+        let eval = EvalRunner(prompts: [prompt], store: store, model: .haiku, makeBackend: { _ in ScriptedBackend(agent) },
+                              builder: OKBuilder(), isKnownSymbol: { _ in true },
+                              runTests: { id, filter in
+                                  calls.append((filter, (try? store.testFiles(of: id).contains(oracle.path)) == true))
+                                  return TestRunResult(outcome: .passed, text: "3 passed, 0 failed.")
+                              },
+                              onRunFinished: { _, _, _ in nil })
+        await eval.run()
+        #expect(calls.map(\.filter) == [nil, EvalOracle.suiteName], "the agent's own run, then the oracle's")
+        #expect(calls.map(\.oracleThere) == [false, true])
+        let project = try #require(store.list().projects.first)
+        #expect(try store.testFiles(of: project.id) == ["Tests/DateTests.swift"], "the oracle is gone again")
+        #expect(eval.results.first?.correct == true)
+        #expect(eval.results.first?.wroteTests == true)
+    }
+
+    @Test func aFailingOracleIsIncorrectAndAPromptWithoutOneHasNoVerdict() async throws {
+        let store = makeStore()
+        let eval = EvalRunner(prompts: ["a counter app", try #require(EvalPrompts.all.first { EvalOracle.oracle(for: $0) != nil })],
+                              store: store, model: .haiku, makeBackend: { _ in ScriptedBackend(steps(builds: 1)) },
+                              builder: OKBuilder(), isKnownSymbol: { _ in true },
+                              runTests: { _, _ in TestRunResult(outcome: .failed, text: "1 passed, 2 failed.") },
+                              onRunFinished: { _, _, _ in nil })
+        await eval.run()
+        #expect(eval.results.map(\.correct) == [nil, false])
+        #expect(eval.results.map(\.wroteTests) == [false, false])
+    }
+
+    /// A kill between writing the oracle and removing it would leave it behind; the next launch takes it out, but only
+    /// when the file is still exactly an oracle, so a user's own file of that name survives.
+    @Test func aLeftoverOracleIsSweptAtLaunchButAUsersOwnFileIsKept() throws {
+        let store = makeStore()
+        let left = try store.create(name: "Eval 11 Left")
+        let mine = try store.create(name: "Mine")
+        let oracle = try #require(EvalOracle.oracle(for: EvalPrompts.all[10]))
+        try store.write(path: oracle.path, contents: oracle.source, in: left.id)
+        try store.write(path: "Tests/KeptTests.swift", contents: "import Testing\n", in: left.id)
+        try store.write(path: oracle.path, contents: "import Testing\n@Test func mine() {}\n", in: mine.id)
+        #expect(EvalOracle.sweepLeftovers(in: store) == 1)
+        #expect(try store.testFiles(of: left.id) == ["Tests/KeptTests.swift"])
+        #expect(try store.testFiles(of: mine.id) == [oracle.path])
+    }
+}

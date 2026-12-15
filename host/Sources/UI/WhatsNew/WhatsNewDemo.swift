@@ -8,7 +8,7 @@ import Foundation
 struct WhatsNewDemoScenario: ScriptedScenario {
     static let flag = "-whats-new-demo"
 
-    enum Scene: String, CaseIterable { case single, multi, history }
+    enum Scene: String, CaseIterable { case single, multi, history, current }
 
     let scene: Scene
     let settings: AgentSettingsModel
@@ -23,6 +23,8 @@ struct WhatsNewDemoScenario: ScriptedScenario {
         case .single: (Array(Self.fakeEntries.prefix(1)), true)
         case .multi: (Self.fakeEntries, true)
         case .history: (Self.fakeEntries, false)
+        // The real newest entry, to check its copy and layout before a build ships.
+        case .current: (Array(WhatsNew.entries.prefix(1)), true)
         }
     }
 

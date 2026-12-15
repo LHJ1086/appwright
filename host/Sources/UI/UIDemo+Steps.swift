@@ -2,7 +2,8 @@ import EditRunKit
 import UIKit
 
 /// Screenshot scenes for run rows that drove the app (P-11): `-ui-demo agent-chat-steps` (six steps, three pictures),
-/// `agent-chat-steps-failed` (steps that went wrong, then skipped ones) and `agent-chat-run-hang` (Hang and Peak notes).
+/// `agent-chat-steps-failed` (steps that went wrong, then skipped ones), `agent-chat-run-hang` (Hang and Peak notes) and
+/// `agent-chat-tests` (the `test` tool's cards).
 extension UIDemo {
     /// One finished request whose last run is the scene's row, written as the chat's thread.
     @MainActor
@@ -35,7 +36,7 @@ extension UIDemo {
                     ], extraScreenshots: [ref(2), ref(3)])
         }
         // Just the run, so its row is on screen even at the largest text size.
-        let log: [AgentLogEntry.Kind] = [
+        let log: [AgentLogEntry.Kind] = scene == .agentTests ? Self.testsLog : [
             .turnUsage(turn: 1, usage: TokenUsage(input: 2_400, output: 300, cacheRead: 9_860), costUSD: 0.02),
             .toolCall(name: "run", target: nil), run,
         ]
@@ -53,6 +54,18 @@ extension UIDemo {
     }
 
     private static let stepsPrompt = "Let me tick items off and add new ones"
+
+    /// Tests written, a failing run, the fix, the passing rerun, then a filtered run that timed out.
+    private static let testsLog: [AgentLogEntry.Kind] = [
+        .turnUsage(turn: 1, usage: TokenUsage(input: 2_400, output: 300, cacheRead: 9_860), costUSD: 0.02),
+        .toolCall(name: "write_file", target: "Tests/TipTests.swift"),
+        .fileWritten(name: "Tests/TipTests.swift", bytes: 812, linesAdded: 28, linesRemoved: 0),
+        .toolCall(name: "test", target: nil), .ranTests(passed: 4, failed: 1, outcome: .failed),
+        .toolCall(name: "edit_file", target: "Model.swift"),
+        .fileWritten(name: "Model.swift", bytes: 1_240, linesAdded: 3, linesRemoved: 2),
+        .toolCall(name: "test", target: nil), .ranTests(passed: 5, failed: 0, outcome: .passed),
+        .toolCall(name: "test", target: "slowSplit"), .ranTests(passed: 0, failed: 0, outcome: .timedOut, runningTest: "slowSplit"),
+    ]
 
     /// A generated phone screen per picture, each a little different so the thumbnails read as separate moments.
     private static func seedStepPicture(_ ref: ScreenshotRef, step: Int) {

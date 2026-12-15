@@ -159,7 +159,7 @@ struct OnDeviceSwiftApp: App {
     /// Scripted spike/Gate 0 launches (DEBUG only; a release build always opens the app).
     static func isLabLaunch(_ args: [String]) -> Bool {
         #if DEBUG
-        RunConfig.fromLaunchArguments(args) != nil || args.contains("-gate0")
+        RunConfig.fromLaunchArguments(args) != nil || args.contains("-gate0") || TestsE2E.fromLaunchArguments(args) != nil
         #else
         false
         #endif
@@ -339,6 +339,9 @@ struct ContentView: View {
             #if DEBUG
             if let gate0 = Gate0.fromLaunchArguments(DebugLaunch.arguments, runner: .live()) {
                 model.startGate0(gate0, exitWhenDone: true)
+            } else if let testsE2E = TestsE2E.fromLaunchArguments(DebugLaunch.arguments) {
+                await testsE2E.run()
+                exit(0)
             } else if let config = RunConfig.fromLaunchArguments(DebugLaunch.arguments) {
                 model.config = config
                 // -stay keeps the app open afterwards (shows the post-run UI state).

@@ -50,7 +50,7 @@ public enum GuestBundleAssembler {
     @discardableResult
     public static func assemble(executable: URL, executableName: String, infoPlist: [String: Any],
                                 assets: [(path: String, url: URL)], resourceBundles: [ResourceBundleSpec] = [],
-                                into app: URL) throws -> PackagedAssets {
+                                frameworks: [URL] = [], into app: URL) throws -> PackagedAssets {
         let fm = FileManager.default
         // Defence in depth: the store and `AssetPath` already refuse these, but this is what writes into the `.app`.
         for asset in assets {
@@ -82,6 +82,12 @@ public enum GuestBundleAssembler {
             try output.data.write(to: target)
         }
         try GuestBundleResources.lay(resourceBundles, into: app, appBundleID: appBundleID, executableName: executableName)
+        if !frameworks.isEmpty {
+            let dir = app.appendingPathComponent("Frameworks", isDirectory: true)
+            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+            for framework in frameworks { try fm.copyItem(at: framework, to: dir.appendingPathComponent(framework.lastPathComponent)) }
+            try TestingEmbed.makeBundleIDsUnique(in: dir)  // installd refuses two frameworks with one ID
+        }
         var info = infoPlist
         if info["CFBundleDevelopmentRegion"] == nil { info["CFBundleDevelopmentRegion"] = localization.developmentRegion }
         let languages = GuestBundleLocalization.languages(in: app)
