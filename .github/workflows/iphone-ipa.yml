@@ -32,3 +32,41 @@ jobs:
           command -v xcodegen || true
           test "$(xcodebuild -version | tail -1)" = 'Build version 27B52'
           test "$(xcrun --sdk iphoneos --show-sdk-version)" = 27.2
+
+  native-tools:
+    name: Build macOS bootstrap tools
+    needs: runner
+    runs-on: xcode-27
+    timeout-minutes: 360
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      JOBS_N: '2'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Fetch pinned Swift and LLVM sources
+        run: scripts/fetch-toolchain-sources.sh
+      - name: Build the native tools
+        run: scripts/build-host.sh
+      - name: Collect native executables and Swift libraries
+        run: |
+          set -euo pipefail
+          host=work/build/host
+          mkdir -p "$RUNNER_TEMP/native/$host/llvm-macosx-arm64/bin"
+          for tool in llvm-tblgen clang-tblgen; do
+            cp "$host/llvm-macosx-arm64/bin/$tool" "$RUNNER_TEMP/native/$host/llvm-macosx-arm64/bin/"
+          done
+          mkdir -p "$RUNNER_TEMP/native/$host/swift-macosx-arm64"
+          for directory in bin lib; do
+            rsync -a "$host/swift-macosx-arm64/$directory/" "$RUNNER_TEMP/native/$host/swift-macosx-arm64/$directory/"
+          done
+          tar -C "$RUNNER_TEMP/native" -czf "$RUNNER_TEMP/appwright-native.tar.gz" work
+          df -h "$GITHUB_WORKSPACE"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: appwright-native-tools
+          path: ${{ runner.temp }}/appwright-native.tar.gz
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0

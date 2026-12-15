@@ -28,6 +28,10 @@ ARGS=(
   "--extra-cmake-options=-DSWIFT_BUILD_SWIFT_SYNTAX=ON -DSWIFT_INCLUDE_TESTS=OFF -DSWIFT_INCLUDE_DOCS=OFF -DSWIFT_BUILD_SOURCEKIT=OFF -DLLVM_ENABLE_ZSTD=OFF -DLLVM_ENABLE_ZLIB=OFF -DLLVM_ENABLE_LIBXML2=OFF -DLLVM_ENABLE_LIBEDIT=OFF -DLLVM_ENABLE_TERMINFO=OFF"
 )
 
+if [[ -n "${JOBS_N:-}" ]]; then
+  ARGS+=(--jobs "$JOBS_N")
+fi
+
 cd "$ROOT/work/src/swift"
 if [ "${1:-}" = --dry-run ]; then
   ./utils/build-script "${ARGS[@]}" --dry-run > "$ROOT/notes/host-cmake.txt" 2>&1
