@@ -56,9 +56,13 @@ public final class WelcomeFlow {
     public var path: [WelcomeDestination] = []
 
     @ObservationIgnored private let storage: UserDefaults
+    /// Runs when the person leaves the flow (not when an existing user is marked done): the app uses it so a new user
+    /// never sees older What's New entries on their next update.
+    @ObservationIgnored private let onFinish: @MainActor () -> Void
 
-    public init(storage: UserDefaults) {
+    public init(storage: UserDefaults, onFinish: @escaping @MainActor () -> Void = {}) {
         self.storage = storage
+        self.onFinish = onFinish
     }
 
     private var hasCompleted: Bool { storage.bool(forKey: Self.completedKey) }
@@ -83,12 +87,14 @@ public final class WelcomeFlow {
     /// Step 2's Later or Continue: on to the agent. The flow counts as seen from here.
     public func leaveSDKStep() {
         markCompleted()
+        onFinish()
         path.append(.agent)
     }
 
     /// Not now, Done, or the sheet going away by any other route.
     public func finish() {
         markCompleted()
+        onFinish()
         isPresented = false
     }
 
