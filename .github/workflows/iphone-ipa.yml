@@ -169,6 +169,15 @@ jobs:
           tar -xzf "$RUNNER_TEMP/appwright-device-llvm.tar.gz"
           rm "$RUNNER_TEMP/appwright-device-llvm.tar.gz"
           grep -Fx "CMAKE_HOME_DIRECTORY:INTERNAL=$PWD/work/src/llvm-project/llvm" work/build/ios/llvm/CMakeCache.txt
+          # Swift's Darwin archive rules use libLTO beside the native clang tools.
+          # The transported native LLVM directory only holds the table generators.
+          native_llvm=work/build/host/llvm-macosx-arm64
+          xcode_bin="$(dirname "$(xcrun -f clang)")"
+          mkdir -p "$native_llvm/lib"
+          ln -s "$xcode_bin/../lib/libLTO.dylib" "$native_llvm/lib/libLTO.dylib"
+          for tool in clang clang++; do
+            ln -s "$xcode_bin/$tool" "$native_llvm/bin/$tool"
+          done
           df -h "$GITHUB_WORKSPACE"
           scripts/build-ios.sh ios swift
           scripts/package-toolchain.sh ios
