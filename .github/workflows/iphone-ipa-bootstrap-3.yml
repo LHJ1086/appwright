@@ -1,5 +1,7 @@
 name: iPhone IPA with bootstrap from run 3
 
+# Starts the parallel producers while run 3 finishes its native artifact.
+
 on:
   push:
     branches: [iphone-ipa-ci]
