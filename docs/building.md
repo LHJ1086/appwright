@@ -4,6 +4,8 @@ This is the complete recipe, from a fresh clone to an installable IPA. Appwright
 
 Everything the app build needs sits under `work/` (gitignored). The scripts create it.
 
+For the public fork’s ARM64 iPhone workflow and verification record, see [Build the iPhone IPA on GitHub Actions](iphone-actions.md).
+
 ## What the app build needs
 
 `host/project.yml` and `scripts/bundle-resources.sh` read these inputs. Each has one producer:

@@ -21,9 +21,10 @@ required=(
   ResourceDir/clang/include/stddef.h
   ResourceDir/libclang_rt.ios.a
 )
+indexes=$(python3 -I "$ROOT/scripts/sdk-index/pins.py" resources)
 while IFS= read -r index; do
-  required+=("SDKIndex/$index")
-done < <(python3 -I "$ROOT/scripts/sdk-index/pins.py" resources)
+  required+=("SDKIndex/$index.json")
+done <<< "$indexes"
 for item in "${required[@]}"; do
   if [[ ! -s "$app/$item" ]]; then
     echo "Missing from IPA: $item" >&2
