@@ -1,0 +1,158 @@
+name: Resume iPhone IPA from verified compiler artifacts
+
+on:
+  push:
+    branches: [iphone-ipa-ci]
+    paths: [.github/workflows/iphone-swift-resume.yml]
+  workflow_dispatch:
+    inputs:
+      toolchain_run_id:
+        description: Optional run with a packaged appwright-device-toolchain artifact for an IPA-only retry
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: iphone-swift-resume-${{ github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  swift-and-ipa:
+    if: ${{ !github.event.repository.private }}
+    name: Restore ARM64 compiler inputs, build Swift, and archive IPA
+    runs-on: xcode-27
+    timeout-minutes: 360
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      JOBS_N: '2'
+      BUNDLE_IPHONEOS_SDK: '0'
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+    steps:
+      - name: Verify allocation, Xcode, and SDK
+        run: |
+          test "$(uname -m)" = arm64
+          sw_vers
+          sysctl hw.ncpu hw.memsize
+          df -h "$GITHUB_WORKSPACE"
+          xcodebuild -version
+          test "$(xcodebuild -version | tail -1)" = 'Build version 27B52'
+          test "$(xcrun --sdk iphoneos --show-sdk-version)" = 27.2
+          cmake --version
+          ninja --version
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Download original bootstrap
+        if: ${{ !inputs.toolchain_run_id }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: '49473714127'
+          artifact-ids: '16862606110'
+          path: ${{ runner.temp }}
+          digest-mismatch: error
+      - name: Download the original iPhone LLVM, cmark, and TableGen archives
+        if: ${{ !inputs.toolchain_run_id }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: '49489584911'
+          artifact-ids: '16862400918,16855481259,16855626074'
+          path: ${{ runner.temp }}
+          merge-multiple: true
+          digest-mismatch: error
+      - name: Restore compiler inputs and build only iPhone Swift
+        if: ${{ !inputs.toolchain_run_id }}
+        run: |
+          native=work/build/host
+          tar -xzf "$RUNNER_TEMP/appwright-native.tar.gz" "$native/swift-macosx-arm64"
+          tar -xzf "$RUNNER_TEMP/appwright-device-llvm.tar.gz"
+          tar -xzf "$RUNNER_TEMP/appwright-device-cmark.tar.gz"
+          mkdir -p "$RUNNER_TEMP/tablegen"
+          tar -xzf "$RUNNER_TEMP/appwright-tablegen.tar.gz" -C "$RUNNER_TEMP/tablegen"
+
+          llvm="$native/llvm-macosx-arm64"
+          for tool in llvm-tblgen clang-tblgen; do
+            cmp "$llvm/bin/$tool" "$RUNNER_TEMP/tablegen/$llvm/bin/$tool"
+            test "$(xcrun lipo -archs "$llvm/bin/$tool")" = arm64
+            xcrun vtool -show-build "$llvm/bin/$tool" | awk '$1 == "platform" && $2 == "MACOS" { found=1 } END { exit !found }'
+          done
+          for tool in swift-def-to-strings-converter swift-serialize-diagnostics swift-compatibility-symbols; do
+            test -x "$native/swift-macosx-arm64/bin/$tool"
+          done
+
+          scripts/fetch-toolchain-sources.sh
+          grep -Fx "CMAKE_HOME_DIRECTORY:INTERNAL=$PWD/work/src/llvm-project/llvm" work/build/ios/llvm/CMakeCache.txt
+          grep -Fx "CMAKE_HOME_DIRECTORY:INTERNAL=$PWD/work/src/cmark" work/build/ios/cmark/CMakeCache.txt
+          xcode_bin="$(dirname "$(xcrun -f clang)")"
+          mkdir -p "$llvm/lib"
+          ln -s "$xcode_bin/../lib/libLTO.dylib" "$llvm/lib/libLTO.dylib"
+          for tool in clang clang++; do
+            ln -s "$xcode_bin/$tool" "$llvm/bin/$tool"
+          done
+          df -h "$GITHUB_WORKSPACE"
+          scripts/build-ios.sh ios swift
+          scripts/package-toolchain.sh ios
+          mkdir -p work/ci/resource-input/lib
+          cp -R work/build/ios/llvm/lib/clang work/ci/resource-input/lib/
+          tar -cf - work/dist/ToolchainKit.xcframework work/ci/resource-input |
+            gzip -1 > "$RUNNER_TEMP/appwright-toolchain.tar.gz"
+      - name: Preserve ToolchainKit before archiving the app
+        if: ${{ !inputs.toolchain_run_id }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: appwright-device-toolchain
+          path: ${{ runner.temp }}/appwright-toolchain.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+          overwrite: true
+      - name: Download a packaged ToolchainKit for an IPA-only retry
+        if: ${{ inputs.toolchain_run_id }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.toolchain_run_id }}
+          name: appwright-device-toolchain
+          path: ${{ runner.temp }}
+          digest-mismatch: error
+      - name: Download original app inputs
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: '49489584911'
+          artifact-ids: '16854584145'
+          path: ${{ runner.temp }}
+          digest-mismatch: error
+      - name: Archive and verify the iPhone IPA
+        timeout-minutes: 60
+        env:
+          LLVM_BUILD: ${{ github.workspace }}/work/ci/resource-input
+          SOURCE_PACKAGES_DIR: ${{ github.workspace }}/work/ci/source-packages
+        run: |
+          tar -xzf "$RUNNER_TEMP/appwright-toolchain.tar.gz"
+          tar -xzf "$RUNNER_TEMP/appwright-app-inputs.tar.gz"
+          command -v xcodegen >/dev/null || brew install xcodegen
+          scripts/make-resource-dir.sh ios
+          scripts/build-device-ipa.sh v1.0+53
+          cd work/dist
+          ../../scripts/verify-device-ipa.sh Appwright-v1.0-53.ipa
+          shasum -a 256 Appwright-v1.0-53.ipa > SHA256SUMS
+      - name: Upload the verified IPA
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: appwright-iphone-arm64-${{ github.run_id }}
+          path: |
+            work/dist/Appwright-v1.0-53.ipa
+            work/dist/Appwright-v1.0-53.sha
+            work/dist/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+          overwrite: true
