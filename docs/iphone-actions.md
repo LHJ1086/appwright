@@ -87,6 +87,12 @@ The upstream [build measurements](../notes/sizes-and-builds.md) report about 75 
 
 The [independent cmark run](https://github.com/LHJ1086/appwright/actions/runs/49483167694/job/152331409725) completed in 89 seconds including setup and source fetching. The [app input handoff](https://github.com/LHJ1086/appwright/actions/runs/49483579132) prepared its inputs in 86 seconds and consumed the artifact on a fresh runner in 71 seconds. The consumer checked that all four downloaded SwiftPM checkouts retained their revisions after resolution, verified OpenSSL's pinned stamp, and checked the iPhone plug-in. Xcode did not write a project lock at the originally assumed path when using a custom package checkout directory, so the workflow carries the verified checkouts.
 
+### Resume using the existing macOS bootstrap
+
+[Run 49489584911](https://github.com/LHJ1086/appwright/actions/runs/49489584911) uses the separate concurrency group defined for the bootstrap handoff. It leaves the native build in [iPhone IPA #3](https://github.com/LHJ1086/appwright/actions/runs/49473714127) running. [The pending iPhone IPA #5](https://github.com/LHJ1086/appwright/actions/runs/49475058558) was cancelled.
+
+The resumed run builds TableGen and iPhone LLVM in sequence on standard macOS runners while #3, iPhone cmark, app input preparation, and the minimal native Swift check can run alongside them. A public standard Linux runner waits for #3's native artifact, leaving the five macOS slots available for builds. iPhone Swift consumes that same-repository artifact, or uses the regular cached native producer if #3 completes without an artifact. The minimal Swift check independently builds and runs the three macOS diagnostic and compatibility tools. Its output stays outside the IPA producer. The run uses `JOBS_N=2`, the existing cache keys and default cache quota, and job timeouts of at most 360 minutes.
+
 ## Source and dependency coverage
 
 The file inventory covered all 1,654 tracked paths at the baseline. The dependency review focused on the device build graph and its manifests, scripts and release notes.
