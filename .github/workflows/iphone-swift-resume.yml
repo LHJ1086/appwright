@@ -25,12 +25,14 @@ defaults:
 jobs:
   swift-and-ipa:
     if: ${{ !github.event.repository.private }}
-    name: Restore ARM64 compiler inputs, build Swift, and archive IPA
+    name: Reuse ARM64 compiler artifacts and archive IPA
     runs-on: xcode-27
     timeout-minutes: 360
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
       JOBS_N: '2'
+      TOOLCHAIN_RUN_ID: ${{ inputs.toolchain_run_id || (github.event_name == 'push' && '49518503729' || '') }}
+      IPA_VERSION: 'v1.0+54'
       BUNDLE_IPHONEOS_SDK: '0'
       HOMEBREW_NO_AUTO_UPDATE: '1'
     steps:
@@ -49,7 +51,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Download original bootstrap
-        if: ${{ !inputs.toolchain_run_id }}
+        if: ${{ env.TOOLCHAIN_RUN_ID == '' }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           github-token: ${{ github.token }}
@@ -58,7 +60,7 @@ jobs:
           path: ${{ runner.temp }}
           digest-mismatch: error
       - name: Download the original iPhone LLVM, cmark, and TableGen archives
-        if: ${{ !inputs.toolchain_run_id }}
+        if: ${{ env.TOOLCHAIN_RUN_ID == '' }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           github-token: ${{ github.token }}
@@ -68,7 +70,7 @@ jobs:
           merge-multiple: true
           digest-mismatch: error
       - name: Restore compiler inputs and build only iPhone Swift
-        if: ${{ !inputs.toolchain_run_id }}
+        if: ${{ env.TOOLCHAIN_RUN_ID == '' }}
         run: |
           native=work/build/host
           tar -xzf "$RUNNER_TEMP/appwright-native.tar.gz" "$native/swift-macosx-arm64"
@@ -104,7 +106,7 @@ jobs:
           tar -cf - work/dist/ToolchainKit.xcframework work/ci/resource-input |
             gzip -1 > "$RUNNER_TEMP/appwright-toolchain.tar.gz"
       - name: Preserve ToolchainKit before archiving the app
-        if: ${{ !inputs.toolchain_run_id }}
+        if: ${{ env.TOOLCHAIN_RUN_ID == '' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: appwright-device-toolchain
@@ -114,11 +116,11 @@ jobs:
           compression-level: 0
           overwrite: true
       - name: Download a packaged ToolchainKit for an IPA-only retry
-        if: ${{ inputs.toolchain_run_id }}
+        if: ${{ env.TOOLCHAIN_RUN_ID != '' }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           github-token: ${{ github.token }}
-          run-id: ${{ inputs.toolchain_run_id }}
+          run-id: ${{ env.TOOLCHAIN_RUN_ID }}
           name: appwright-device-toolchain
           path: ${{ runner.temp }}
           digest-mismatch: error
@@ -130,6 +132,9 @@ jobs:
           artifact-ids: '16854584145'
           path: ${{ runner.temp }}
           digest-mismatch: error
+      - name: Test the ChatGPT Responses backend
+        timeout-minutes: 25
+        run: swift test --package-path host/EditRunKit --jobs "$JOBS_N" --filter ChatGPTPlanBackendTests
       - name: Archive and verify the iPhone IPA
         timeout-minutes: 60
         env:
@@ -140,17 +145,17 @@ jobs:
           tar -xzf "$RUNNER_TEMP/appwright-app-inputs.tar.gz"
           command -v xcodegen >/dev/null || brew install xcodegen
           scripts/make-resource-dir.sh ios
-          scripts/build-device-ipa.sh v1.0+53
+          scripts/build-device-ipa.sh "$IPA_VERSION"
           cd work/dist
-          ../../scripts/verify-device-ipa.sh Appwright-v1.0-53.ipa
-          shasum -a 256 Appwright-v1.0-53.ipa > SHA256SUMS
+          ../../scripts/verify-device-ipa.sh Appwright-v1.0-54.ipa
+          shasum -a 256 Appwright-v1.0-54.ipa > SHA256SUMS
       - name: Upload the verified IPA
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: appwright-iphone-arm64-${{ github.run_id }}
           path: |
-            work/dist/Appwright-v1.0-53.ipa
-            work/dist/Appwright-v1.0-53.sha
+            work/dist/Appwright-v1.0-54.ipa
+            work/dist/Appwright-v1.0-54.sha
             work/dist/SHA256SUMS
           if-no-files-found: error
           retention-days: 14
