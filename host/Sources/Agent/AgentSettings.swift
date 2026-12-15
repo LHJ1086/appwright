@@ -15,8 +15,12 @@ enum AgentSettings {
                                   makeChecker: { key in StoreKeyChecker(lists: lists.store, endpoint: .anthropic, key: key) },
                                   searchKeyStore: KeychainKeyStore.braveSearch,
                                   resolveModel: { provider, id in
-                                      if provider == .chatgpt, let model = chatGPT.models.first(where: { $0.id == id }) { return model }
-                                      return lists.resolve(provider, id)
+                                      guard provider == .chatgpt else { return lists.resolve(provider, id) }
+                                      if let model = chatGPT.models.first(where: { $0.id == id }) { return model }
+                                      var model = ModelMetadataTable.resolve(provider: .openai, id: id)
+                                      model.provider = .chatgpt
+                                      model.prices = nil
+                                      return model
                                   },
                                   defaultModelID: { lists.defaultAnthropicModelID() },
                                   providerKeyStore: { KeychainKeyStore.provider($0) },

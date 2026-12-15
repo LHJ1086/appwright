@@ -180,8 +180,8 @@ final class ChatGPTConnection {
 
     func effort(for modelID: String) -> String? {
         guard let account = active,
-              let value = record.efforts[account.id + "/" + modelID],
-              catalog.first(where: { $0.id == modelID })?.efforts.contains(value) == true else { return nil }
+              let value = record.efforts[account.id + "/" + modelID] else { return nil }
+        if let model = catalog.first(where: { $0.id == modelID }), !model.efforts.contains(value) { return nil }
         return value
     }
 
