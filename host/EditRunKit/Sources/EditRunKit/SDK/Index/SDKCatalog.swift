@@ -17,6 +17,9 @@ public enum SDKCatalog {
     /// The device SDKs this toolchain can read, newest first. One literal per version; the index
     /// automation adds entries (scripts/sdk-index/pins.py add), so keep each in this exact shape.
     public static let iphoneos: [Pin] = [
+        Pin(sdkName: "iphoneos", sdkVersion: "27.3",
+            indexSHA256: "10dcfe1270079fcac19bcdf2ccc79159dc0fde1e0cec00a1f839bc5a94b0f116",
+            resourceName: "iphoneos-27.3"),
         Pin(sdkName: "iphoneos", sdkVersion: "27.2",
             indexSHA256: "340309026235772f644e24ea68c282059c2bbbbcc23e7fe6713134b20eed7bd6",
             resourceName: "iphoneos-27.2"),
