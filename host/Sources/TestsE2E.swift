@@ -106,7 +106,14 @@ struct TestsE2E {
     fileprivate func prepareProject(store: ProjectStore, samples: URL) throws -> UUID {
         let fm = FileManager.default
         let name = sample == "tests" ? Self.projectName : "\(Self.projectName) \(sample)"
-        let project = try store.list().projects.first { $0.name == name } ?? store.create(name: name)
+        var project = try store.list().projects.first { $0.name == name } ?? store.create(name: name)
+        // Tests run only on the SDK the Testing component belongs to; a project made before multi-SDK is on 27.2.
+        let testing = SDKCatalog.testing.sdkVersion
+        if project.build.sdkVersion != testing {
+            var settings = project.build
+            settings.sdkVersion = testing
+            project = try store.setBuildSettings(project.id, settings)
+        }
         let dir = store.directory(project.id)
         let files = try fm.contentsOfDirectory(atPath: samples.path).filter { $0.hasSuffix(".swift") }.sorted()
         // Exactly the sample's files: a template's App.swift left beside a main.swift sample would be a second entry.
