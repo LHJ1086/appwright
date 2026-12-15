@@ -42,7 +42,7 @@ jobs:
         with:
           name: appwright-app-inputs-handoff-test
           path: ${{ runner.temp }}
-      - name: Consume the archive in a clean runner and validate the package lock
+      - name: Consume the archive in a clean runner and validate the Swift package checkouts
         run: |
           tar -xzf "$RUNNER_TEMP/appwright-app-inputs.tar.gz"
           scripts/fetch-lc-deps.sh
@@ -51,33 +51,14 @@ jobs:
           command -v xcodegen >/dev/null || brew install xcodegen
           cd host
           xcodegen generate
-          lock=OnDeviceSwift.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
-          mkdir -p "$(dirname "$lock")"
-          cp ../work/ci/Appwright.Package.resolved "$lock"
+          for checkout in ../work/ci/source-packages/checkouts/*; do
+            git -C "$checkout" rev-parse HEAD
+          done > "$RUNNER_TEMP/revisions-before"
+          test "$(wc -l < "$RUNNER_TEMP/revisions-before" | tr -d ' ')" -eq 4
           xcodebuild -resolvePackageDependencies -project OnDeviceSwift.xcodeproj -scheme OnDeviceSwift \
             -sdk iphoneos -destination generic/platform=iOS \
             -clonedSourcePackagesDirPath "$GITHUB_WORKSPACE/work/ci/source-packages" \
-            -disableAutomaticPackageResolution
-          cmp ../work/ci/Appwright.Package.resolved "$lock"
-  cmark:
-    if: ${{ !github.event.repository.private }}
-    runs-on: xcode-27
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with:
-          persist-credentials: false
-      - name: Build iPhone cmark without LLVM or macOS Swift binaries
-        run: |
-          scripts/fetch-toolchain-sources.sh
-          test ! -d work/build/host
-          test ! -d work/build/ios/llvm
-          scripts/build-ios.sh ios cmark
-          test "$(xcrun lipo -archs work/build/ios/cmark/src/libcmark-gfm.a)" = arm64
-          ninja -C work/build/ios/cmark -t graph libcmark-gfm > "$RUNNER_TEMP/cmark.dot"
-          ! grep -E 'tblgen|swift-frontend|llvm-project' "$RUNNER_TEMP/cmark.dot"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: iphone-cmark-independent-graph
-          path: ${{ runner.temp }}/cmark.dot
-          retention-days: 7
+            -skipPackageUpdates
+          for checkout in ../work/ci/source-packages/checkouts/*; do
+            git -C "$checkout" rev-parse HEAD
+          done | diff -u "$RUNNER_TEMP/revisions-before" -

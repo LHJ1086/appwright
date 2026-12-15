@@ -16,13 +16,11 @@ scripts/fetch-lc-deps.sh
   xcodebuild -resolvePackageDependencies -project OnDeviceSwift.xcodeproj \
     -scheme OnDeviceSwift -sdk iphoneos -destination generic/platform=iOS \
     -clonedSourcePackagesDirPath "$ROOT/work/ci/source-packages"
-  cp OnDeviceSwift.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved \
-    ../work/ci/Appwright.Package.resolved
 )
 wait "$macros"
 cat work/ci/retag-plugins.log
 trap - EXIT
 
 tar -cf - vendor/LiveContainer/Dependencies work/dist/macro-plugins/ios \
-  work/ci/source-packages work/ci/Appwright.Package.resolved |
+  work/ci/source-packages |
   gzip -1 > work/ci/appwright-app-inputs.tar.gz
