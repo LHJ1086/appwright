@@ -35,7 +35,7 @@ struct WhatsNewDemoScenario: ScriptedScenario {
             .init(symbol: "slider.horizontal.3", title: "An SDK per project",
                   detail: "Each project keeps its SDK. Change it in the project's Build Settings."),
             .init(symbol: "sparkles", title: "iOS 27.3",
-                  detail: "The iOS 27.3 SDK is ready to download, with the newest SwiftUI additions."),
+                  detail: "The iOS 27.3 SDK is ready to download."),
         ]),
         .init(build: 54, title: "Version 1.0 (54)", features: [
             .init(symbol: "square.and.arrow.down", title: "Import a project",

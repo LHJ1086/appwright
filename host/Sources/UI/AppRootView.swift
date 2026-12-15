@@ -80,6 +80,9 @@ struct AppRootView: View {
     /// At launch: the welcome flow on a fresh install, otherwise the iOS SDK sheet when the SDK is missing or out of
     /// date. Scripted scenarios never see the welcome flow unless they ask for it.
     private func offerLaunchSheets() {
+        #if DEBUG
+        WhatsNew.assertSymbolsExist()
+        #endif
         if let demo = env.scenario?.whatsNewDemo {
             if demo.opensSheet { whatsNewSheet = WhatsNewPresentation(entries: demo.entries) }
             return

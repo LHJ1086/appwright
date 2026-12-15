@@ -6,6 +6,17 @@ extension EnvironmentValues {
     @Entry var whatsNewEntries: [WhatsNew.Entry] = WhatsNew.entries
 }
 
+#if DEBUG
+extension WhatsNew {
+    /// Every shipped entry names a real SF Symbol; a typo would otherwise render an empty gap.
+    @MainActor static func assertSymbolsExist() {
+        for feature in entries.flatMap(\.features) {
+            assert(UIImage(systemName: feature.symbol) != nil, "Unknown SF Symbol '\(feature.symbol)' in What's New")
+        }
+    }
+}
+#endif
+
 /// The running build number from the bundle (`CFBundleVersion`); 0 when it isn't a number, which shows nothing.
 enum AppBuild {
     static var current: Int { Int(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "") ?? 0 }

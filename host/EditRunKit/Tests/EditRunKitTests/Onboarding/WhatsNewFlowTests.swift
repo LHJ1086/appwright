@@ -2,14 +2,16 @@ import Testing
 import Foundation
 @testable import EditRunKit
 
-@MainActor @Suite struct WhatsNewFlowTests {
+@MainActor @Suite final class WhatsNewFlowTests {
+    private let suite = "WhatsNewFlowTests.\(UUID().uuidString)"
     private let defaults: UserDefaults
 
     init() {
-        let suite = "WhatsNewFlowTests.\(UUID().uuidString)"
         defaults = UserDefaults(suiteName: suite)!
         defaults.removePersistentDomain(forName: suite)
     }
+
+    deinit { defaults.removePersistentDomain(forName: suite) }
 
     private static func entry(_ build: Int) -> WhatsNew.Entry {
         .init(build: build, title: "Version 1.0 (\(build))",
