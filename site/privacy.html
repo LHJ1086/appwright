@@ -24,10 +24,10 @@
 <body>
 <main>
 <h1>Appwright privacy policy</h1>
-<p>Effective 10 December 2026.</p>
+<p>Effective 15 December 2026.</p>
 <p>Appwright is an iPhone app that builds SwiftUI apps on the device, with an optional AI agent. This page says what leaves your iPhone, where it goes and what stays.</p>
 <h2>Summary</h2>
-<ul><li>No account, no analytics, no tracking, no advertising. Appwright contains no analytics or crash-reporting service, and it makes no requests to Blackpaw Studio servers.
+<ul><li>No separate Appwright account, no analytics, no tracking, no advertising. Appwright contains no analytics or crash-reporting service, and it makes no requests to Blackpaw Studio servers.
 </li><li>Your projects, chats and settings stay on your iPhone.
 </li><li>Your API keys stay in the iPhone's Keychain and are sent only to the provider you chose.
 </li><li>If you use the agent, your prompts and project code go to that provider.
@@ -48,14 +48,16 @@
 </li><li>Requests that carry a key don't follow redirects, so a key can't be forwarded to another host, and they use a session that keeps no cookies, cache or saved credentials.
 </li><li>Appwright never logs or displays a full key, and you can remove it in Settings at any time.
 </li></ul>
+<h2>Sign in with ChatGPT</h2>
+<p>If you choose ChatGPT in Settings, the sign-in page opens in the system Safari view. OpenAI handles your password. Appwright receives a temporary authorization code over the iPhone’s loopback address and exchanges it with <code>auth.openai.com</code>. Appwright keeps the issued client ID, account identity, and session tokens in the host app’s device-only Keychain, accessible while the iPhone is unlocked. It sends the access token to <code>api.openai.com</code> for models and inference and the refresh token to <code>auth.openai.com</code> for refresh and revocation. Credentialed requests refuse redirects. Signing out clears local session tokens and requests revocation with OpenAI. Appwright requests foreground inference with response storage disabled.</p>
 <h2>The AI agent</h2>
-<p>The agent is off until you add a key. When you use it, Appwright sends the following to the provider you selected, so the model can do its work:</p>
+<p>The agent is off until you add a key or connect a ChatGPT account. When you use it, Appwright sends the following to the provider you selected, so the model can do its work:</p>
 <ul><li>your prompts and the chat so far;
 </li><li>the contents of your project files and the compiler's output and build logs;
 </li><li>screenshots, files and pictures you attach, and screenshots of your running app that the agent asks for;
 </li><li>the text of web pages and documentation the agent reads for you.
 </li></ul>
-<p>The provider handles this under its own terms and privacy policy, which Appwright doesn't control. You pay the provider directly. If you pick a custom server, the data goes to that server, and plain <code>http</code> is allowed only for local-network addresses.</p>
+<p>The provider handles this under its own terms and privacy policy, which Appwright doesn't control. Your chosen provider applies its API billing or subscription limits. If you pick a custom server, the data goes to that server, and plain <code>http</code> is allowed only for local-network addresses.</p>
 <h2>Web access by the agent</h2>
 <ul><li><strong>Reading pages.</strong> When the agent reads a web page, Appwright fetches it from your iPhone, anonymously (no cookies or credentials), and sends the extracted text to your model provider. The site sees a request from your IP address identifying itself as <code>Appwright/1 (+https://github.com/blackpaw-studio/appwright)</code>.
 </li><li><strong>Apple documentation.</strong> The agent can look up pages on <code>developer.apple.com</code>. These requests carry no key and no Apple ID, and identify themselves as <code>EditRun-Docs/1</code>.

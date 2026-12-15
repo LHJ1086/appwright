@@ -120,7 +120,7 @@ public struct AgentProviderChoice: Equatable, Sendable, Identifiable {
         case .openai: "GPT models."
         case .deepseek: "DeepSeek models."
         case .openrouter: "Models from many providers with one key."
-        case .anthropic, .custom: ""
+        case .anthropic, .chatgpt, .custom: ""
         }
         return AgentProviderChoice(provider: provider, title: provider.displayName, detail: detail)
     }

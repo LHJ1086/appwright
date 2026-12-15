@@ -1,12 +1,12 @@
 # Appwright privacy policy
 
-Effective 10 December 2026.
+Effective 15 December 2026.
 
 Appwright is an iPhone app that builds SwiftUI apps on the device, with an optional AI agent. This page says what leaves your iPhone, where it goes and what stays.
 
 ## Summary
 
-- No account, no analytics, no tracking, no advertising. Appwright contains no analytics or crash-reporting service, and it makes no requests to Blackpaw Studio servers.
+- No separate Appwright account, no analytics, no tracking, no advertising. Appwright contains no analytics or crash-reporting service, and it makes no requests to Blackpaw Studio servers.
 - Your projects, chats and settings stay on your iPhone.
 - Your API keys stay in the iPhone's Keychain and are sent only to the provider you chose.
 - If you use the agent, your prompts and project code go to that provider.
@@ -30,16 +30,20 @@ The signing certificate you import and its password are stored in the Keychain. 
 - Requests that carry a key don't follow redirects, so a key can't be forwarded to another host, and they use a session that keeps no cookies, cache or saved credentials.
 - Appwright never logs or displays a full key, and you can remove it in Settings at any time.
 
+## Sign in with ChatGPT
+
+If you choose ChatGPT in Settings, the sign-in page opens in the system Safari view. OpenAI handles your password. Appwright receives a temporary authorization code over the iPhone’s loopback address and exchanges it with `auth.openai.com`. Appwright keeps the issued client ID, account identity, and session tokens in the host app’s device-only Keychain, accessible while the iPhone is unlocked. It sends the access token to `api.openai.com` for models and inference and the refresh token to `auth.openai.com` for refresh and revocation. Credentialed requests refuse redirects. Signing out clears local session tokens and requests revocation with OpenAI. Appwright requests foreground inference with response storage disabled.
+
 ## The AI agent
 
-The agent is off until you add a key. When you use it, Appwright sends the following to the provider you selected, so the model can do its work:
+The agent is off until you add a key or connect a ChatGPT account. When you use it, Appwright sends the following to the provider you selected, so the model can do its work:
 
 - your prompts and the chat so far;
 - the contents of your project files and the compiler's output and build logs;
 - screenshots, files and pictures you attach, and screenshots of your running app that the agent asks for;
 - the text of web pages and documentation the agent reads for you.
 
-The provider handles this under its own terms and privacy policy, which Appwright doesn't control. You pay the provider directly. If you pick a custom server, the data goes to that server, and plain `http` is allowed only for local-network addresses.
+The provider handles this under its own terms and privacy policy, which Appwright doesn't control. Your chosen provider applies its API billing or subscription limits. If you pick a custom server, the data goes to that server, and plain `http` is allowed only for local-network addresses.
 
 ## Web access by the agent
 

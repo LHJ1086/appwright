@@ -19,20 +19,43 @@ struct KeychainKeyStore: AgentKeyStoring {
     static let custom = KeychainKeyStore(service: "studio.blackpaw.appwright.custom", account: "api-key")
 
     /// Each model provider's key.
-    static func provider(_ provider: ModelProvider) -> KeychainKeyStore {
+    static func provider(_ provider: ModelProvider) -> any AgentKeyStoring {
         switch provider {
-        case .anthropic: .anthropic
-        case .openai: .openAI
-        case .deepseek: .deepSeek
-        case .openrouter: .openRouter
-        case .custom: .custom
+        case .anthropic: KeychainKeyStore.anthropic
+        case .openai: KeychainKeyStore.openAI
+        case .chatgpt: NoAPIKeyStore()
+        case .deepseek: KeychainKeyStore.deepSeek
+        case .openrouter: KeychainKeyStore.openRouter
+        case .custom: KeychainKeyStore.custom
         }
     }
 
     let service: String
     let account: String
+    let accessGroup: String?
 
-    init(service: String, account: String) { self.service = service; self.account = account }
+    init(service: String, account: String, accessGroup: String? = nil) {
+        self.service = service
+        self.account = account
+        self.accessGroup = accessGroup
+    }
+
+    /// Verify the re-signed app's default group using a temporary item containing no credentials.
+    static func hostOnly(service: String, account: String) throws -> KeychainKeyStore {
+        guard let bundleID = Bundle.main.bundleIdentifier else { throw ChatGPTConnectionError.storage }
+        let probe = KeychainKeyStore(service: service, account: UUID().uuidString)
+        var query = probe.identity
+        query[kSecValueData as String] = Data()
+        query[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        query[kSecReturnAttributes as String] = true
+        var attributes: CFTypeRef?
+        let status = SecItemAdd(query as CFDictionary, &attributes)
+        guard status == errSecSuccess else { throw KeychainError(status: status) }
+        defer { try? probe.deleteKey() }
+        guard let group = (attributes as? [String: Any])?[kSecAttrAccessGroup as String] as? String,
+              group.hasSuffix("." + bundleID) else { throw ChatGPTConnectionError.storage }
+        return KeychainKeyStore(service: service, account: account, accessGroup: group)
+    }
 
     struct KeychainError: LocalizedError {
         let status: OSStatus
@@ -43,9 +66,11 @@ struct KeychainKeyStore: AgentKeyStoring {
     }
 
     private var identity: [String: Any] {
-        [kSecClass as String: kSecClassGenericPassword,
-         kSecAttrService as String: service,
-         kSecAttrAccount as String: account]
+        var query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+                                    kSecAttrService as String: service,
+                                    kSecAttrAccount as String: account]
+        if let accessGroup { query[kSecAttrAccessGroup as String] = accessGroup }
+        return query
     }
 
     func readKey() throws -> String? {
@@ -76,4 +101,10 @@ struct KeychainKeyStore: AgentKeyStoring {
         let status = SecItemDelete(identity as CFDictionary)
         guard status == errSecSuccess || status == errSecItemNotFound else { throw KeychainError(status: status) }
     }
+}
+
+private struct NoAPIKeyStore: AgentKeyStoring {
+    func readKey() throws -> String? { nil }
+    func saveKey(_ key: String) throws { throw ChatGPTConnectionError.permission }
+    func deleteKey() throws {}
 }

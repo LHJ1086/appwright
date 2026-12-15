@@ -94,6 +94,8 @@ Each project has its own Build Settings (project menu → Build Settings):
 
 ## AI agent
 
+This fork supports Sign in with ChatGPT for eligible accounts. Open **Settings → Providers → ChatGPT**, sign in on OpenAI’s page, then select an available model. ChatGPT plan usage limits apply. The API-key providers remain available.
+
 The agent edits your project, builds it, reads the compiler errors and tries again. It is optional and off until you add a key.
 
 - **Bring your own key.** You pay the provider directly. Providers:

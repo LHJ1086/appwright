@@ -18,6 +18,12 @@ struct AgentKeySetupView: View {
             .listRowBackground(Color.clear)
             .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 8, trailing: 4))
             Section {
+                if settings.offersChatGPTLogin {
+                    NavigationLink(value: Self.destination(.chatgpt)) {
+                        SettingsRow(icon: .openAI, title: "ChatGPT",
+                                    status: RowStatus(text: settings.hasChatGPTConnection ? "Connected" : "Sign In"))
+                    }
+                }
                 ForEach(AgentProviderChoice.all) { choice in
                     NavigationLink(value: Self.destination(choice.provider)) {
                         AgentProviderRow(choice: choice, status: status(choice.provider))

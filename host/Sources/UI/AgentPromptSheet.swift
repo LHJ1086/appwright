@@ -80,6 +80,7 @@ struct AgentPromptSheet: View {
     static func keyLine(_ model: AgentModel?) -> String {
         switch model?.provider {
         case nil: "Cost is estimated as the run goes."
+        case .chatgpt: "Uses your ChatGPT plan."
         case .custom: "Uses your custom endpoint. Cost is estimated when it has prices."
         case let provider?: "Uses your \(provider.displayName) API key. Cost is estimated as the run goes."
         }

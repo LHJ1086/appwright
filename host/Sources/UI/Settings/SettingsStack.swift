@@ -5,6 +5,7 @@ import SwiftUI
 enum SettingsDestination: Hashable {
     case model(query: String)
     case key(KeyScreenKind)
+    case chatGPT
     /// The custom server form, optionally with a typed draft whose errors show at once.
     case customServer(preset: CustomEndpointDraft?)
     case signingRuntime
@@ -65,6 +66,7 @@ struct SettingsStack: View {
         case .model(let query):
             ModelPickerView(settings: settings, mode: .chat, selected: settings.model, query: query, onPick: settings.select)
         case .key(let kind): KeyScreenDestination(kind: kind, settings: settings)
+        case .chatGPT: ChatGPTSettingsView(settings: settings)
         case .customServer(let preset):
             if let providers = settings.providers { CustomServerView(providers: providers, preset: preset) }
         case .signingRuntime:
@@ -93,6 +95,7 @@ struct KeyScreenDestination: View {
         switch kind {
         case .anthropic: KeyScreen(spec: spec, backing: AnthropicKeyBacking(settings))
         case .braveSearch: KeyScreen(spec: spec, backing: BraveKeyBacking(settings))
+        case .provider(.chatgpt): ChatGPTSettingsView(settings: settings)
         case .provider(let provider):
             if let providers = settings.providers { KeyScreen(spec: spec, backing: ProviderKeyBacking(providers, provider: provider)) }
         }

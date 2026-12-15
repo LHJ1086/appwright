@@ -60,7 +60,7 @@ public struct ProviderEndpoint: Hashable, Sendable {
         case .openai: .openAI
         case .deepseek: .deepSeek
         case .openrouter: .openRouter
-        case .custom: nil
+        case .custom, .chatgpt: nil
         }
     }
 }

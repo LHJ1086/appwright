@@ -3,7 +3,7 @@ import Foundation
 extension AgentSettingsModel {
     /// Whether any provider can serve the agent: a saved key, or a configured custom server (which may need none).
     /// A Brave Search key doesn't count. Reads observed state only, so views update when a key is saved or removed.
-    public var hasAnyAgentKey: Bool { hasKey || providers?.hasAnyKey == true }
+    public var hasAnyAgentKey: Bool { hasKey || providers?.hasAnyKey == true || hasChatGPTConnection }
 
     /// Whether the agent can start a request now: the chosen model's provider has a key. The same test a chat makes
     /// before it sends.

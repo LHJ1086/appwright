@@ -9,18 +9,26 @@ enum AgentSettings {
     static func live(defaults: UserDefaults = .standard) -> AgentSettingsModel {
         let custom = CustomEndpointStore(defaults: defaults)
         let lists = ModelLists.live(custom: custom)
+        let chatGPT = ChatGPTConnection.shared
         return AgentSettingsModel(keyStore: KeychainKeyStore.anthropic, preferences: DefaultsPreferences(defaults: defaults),
                                   // Through the store, so a passing check also caches the list the new-chat default comes from.
                                   makeChecker: { key in StoreKeyChecker(lists: lists.store, endpoint: .anthropic, key: key) },
                                   searchKeyStore: KeychainKeyStore.braveSearch,
-                                  resolveModel: { lists.resolve($0, $1) },
+                                  resolveModel: { provider, id in
+                                      if provider == .chatgpt, let model = chatGPT.models.first(where: { $0.id == id }) { return model }
+                                      return lists.resolve(provider, id)
+                                  },
                                   defaultModelID: { lists.defaultAnthropicModelID() },
                                   providerKeyStore: { KeychainKeyStore.provider($0) },
                                   customEndpoint: { custom.load() },
-                                  models: { lists.models($0) },
-                                  refreshList: { await lists.refreshIfStale($0) },
+                                  models: { $0 == .chatgpt ? chatGPT.models : lists.models($0) },
+                                  refreshList: { provider in
+                                      if provider == .chatgpt { await chatGPT.refreshCatalog() }
+                                      else { await lists.refreshIfStale(provider) }
+                                  },
                                   providers: ProvidersSettingsModel(keyStore: { KeychainKeyStore.provider($0) },
-                                                                    lists: lists.store, customStore: custom))
+                                                                    lists: lists.store, customStore: custom),
+                                  chatGPTConnection: { chatGPT.connected })
     }
 
     /// Screenshot scenes: an in-memory store (never the Keychain), and Test never touches the network.

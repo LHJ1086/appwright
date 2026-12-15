@@ -27,6 +27,7 @@ extension AgentKeySetupCopy {
     public static func pinnedMessage(_ provider: ModelProvider) -> String {
         let ending = "or start a new chat with another model."
         guard provider != .custom else { return "This chat uses a custom server. Set one up, \(ending)" }
+        if provider == .chatgpt { return "This chat uses your ChatGPT plan. Sign in with ChatGPT, \(ending)" }
         let name = provider.displayName
         let article = "AEIOU".contains(name.prefix(1)) ? "an" : "a"
         return "This chat uses \(name). Add \(article) \(name) key, \(ending)"
@@ -38,6 +39,7 @@ extension AgentSettingsModel {
     public func hasStoredKey(for provider: ModelProvider) -> Bool {
         switch provider {
         case .anthropic: return hasKey
+        case .chatgpt: return hasChatGPTConnection
         case .custom: return providers.map { $0.custom != nil } ?? (customEndpointConfig != nil)
         default: return providers.map { $0.status(provider) != .noKey } ?? (loadKey(for: provider) != nil)
         }

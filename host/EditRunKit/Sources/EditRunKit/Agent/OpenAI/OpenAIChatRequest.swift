@@ -82,7 +82,7 @@ public enum OpenAIChatRequest {
         .object(["role": .string(role), "content": content])
     }
 
-    private static func encode(_ message: AgentMessage, images: Bool) -> [JSONValue] {
+    static func encode(_ message: AgentMessage, images: Bool) -> [JSONValue] {
         switch message.role {
         case .assistant: [encodeAssistant(message.content)]
         case .user: encodeUser(message.content, images: images)

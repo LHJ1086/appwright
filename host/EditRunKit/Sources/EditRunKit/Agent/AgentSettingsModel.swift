@@ -70,6 +70,9 @@ public final class AgentSettingsModel {
     @ObservationIgnored private let refreshList: @Sendable (ModelProvider) async -> Void
     /// Settings → Providers; nil where only Anthropic is offered (screenshot scenes, tests).
     @ObservationIgnored public let providers: ProvidersSettingsModel?
+    @ObservationIgnored private let chatGPTConnection: (() -> Bool)?
+    public var offersChatGPTLogin: Bool { chatGPTConnection != nil }
+    public var hasChatGPTConnection: Bool { chatGPTConnection?() == true }
     /// Bumped by every new test and every key change; a check only reports if it is still the latest.
     @ObservationIgnored private var checkGeneration = 0
 
@@ -82,7 +85,9 @@ public final class AgentSettingsModel {
                 customEndpoint: @escaping () -> CustomEndpointConfig? = { nil },
                 models: @escaping (ModelProvider) -> [AgentModel] = { _ in [] },
                 refreshList: @escaping @Sendable (ModelProvider) async -> Void = { _ in },
-                providers: ProvidersSettingsModel? = nil) {
+                providers: ProvidersSettingsModel? = nil,
+                chatGPTConnection: (() -> Bool)? = nil) {
+        self.chatGPTConnection = chatGPTConnection
         self.models = models
         self.refreshList = refreshList
         self.providers = providers
@@ -196,6 +201,8 @@ public final class AgentSettingsModel {
     public func loadKey(for provider: ModelProvider) -> String? {
         switch provider {
         case .anthropic: return loadKey()
+        // The empty value is an availability marker. The ChatGPT backend handles OAuth directly.
+        case .chatgpt: return hasChatGPTConnection ? "" : nil
         case .custom:
             guard customEndpoint() != nil else { return nil }
             return (try? providerKeyStore(.custom)?.readKey()).flatMap { $0 } ?? ""

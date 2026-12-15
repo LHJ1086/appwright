@@ -24,7 +24,7 @@ struct SettingsIcon: Equatable {
     static func provider(_ provider: ModelProvider) -> SettingsIcon {
         switch provider {
         case .anthropic: .anthropic
-        case .openai: .openAI
+        case .openai, .chatgpt: .openAI
         case .deepseek: .deepSeek
         case .openrouter: .openRouter
         case .custom: .custom

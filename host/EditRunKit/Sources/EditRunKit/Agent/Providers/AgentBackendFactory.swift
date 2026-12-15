@@ -14,6 +14,8 @@ public enum AgentBackendFactory {
         let key = keys(model.provider)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let inner: any AgentBackend
         switch model.provider {
+        case .chatgpt:
+            throw .missingKey(.chatgpt)
         case .anthropic:
             inner = ClaudeBackend(apiKey: try required(key, .anthropic), model: model, endpoint: .anthropic, transport: transport)
         case .deepseek:

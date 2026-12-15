@@ -6,7 +6,9 @@ import Foundation
 enum LiveBackends {
     static let transport = URLSessionTransport(session: URLSessionTransport.makeNonRedirectingSession())
 
+    @MainActor
     static func make(key: String, model: AgentModel, custom: CustomEndpointStore = .live) -> any AgentBackend {
+        if model.provider == .chatgpt { return ChatGPTConnection.shared.makeBackend(model: model) }
         do {
             return try AgentBackendFactory.make(model: model, keys: { $0 == model.provider ? key : nil },
                                                 custom: custom.load(), transport: transport)

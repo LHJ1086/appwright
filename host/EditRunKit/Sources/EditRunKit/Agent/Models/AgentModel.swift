@@ -2,12 +2,13 @@ import Foundation
 
 /// Who serves a model. The wire format and host follow from this (`AgentBackendFactory`).
 public enum ModelProvider: String, Codable, CaseIterable, Sendable {
-    case anthropic, openai, deepseek, openrouter, custom
+    case anthropic, openai, chatgpt, deepseek, openrouter, custom
 
     public var displayName: String {
         switch self {
         case .anthropic: "Anthropic"
         case .openai: "OpenAI"
+        case .chatgpt: "ChatGPT"
         case .deepseek: "DeepSeek"
         case .openrouter: "OpenRouter"
         case .custom: "Custom"

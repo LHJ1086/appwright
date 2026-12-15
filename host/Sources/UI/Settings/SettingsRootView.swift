@@ -66,6 +66,12 @@ struct SettingsRootView: View {
                 SettingsRow(icon: .anthropic, title: "Anthropic",
                             status: .anthropic(hasKey: settings.hasKey, testState: settings.testState))
             }
+            if settings.offersChatGPTLogin {
+                NavigationLink(value: SettingsDestination.chatGPT) {
+                    SettingsRow(icon: .openAI, title: "ChatGPT",
+                                status: RowStatus(text: settings.hasChatGPTConnection ? "Connected" : "Sign In"))
+                }
+            }
             if let providers = settings.providers {
                 ForEach(ProvidersSettingsModel.keyedProviders, id: \.self) { provider in
                     NavigationLink(value: SettingsDestination.key(.provider(provider))) {
