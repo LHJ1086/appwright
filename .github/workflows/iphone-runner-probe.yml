@@ -1,0 +1,52 @@
+name: Appwright ARM64 runner allocation and SDK probe
+
+on:
+  push:
+    branches: [iphone-ipa-ci]
+    paths: [.github/workflows/iphone-runner-probe.yml]
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  probe:
+    if: ${{ !github.event.repository.private }}
+    name: Probe ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [xcode-27, macos-26]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 5
+    steps:
+      - name: Inspect architecture and installed Xcode
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          sw_vers
+          sysctl hw.ncpu hw.memsize
+          df -h .
+          for xcode in /Applications/Xcode*.app; do
+            test -x "$xcode/Contents/Developer/usr/bin/xcodebuild" || continue
+            printf '%s\n' "$xcode"
+            DEVELOPER_DIR="$xcode/Contents/Developer" xcodebuild -version
+            DEVELOPER_DIR="$xcode/Contents/Developer" xcrun --sdk iphoneos --show-sdk-version
+          done
+      - name: Check exact artifact compatibility
+        shell: bash
+        env:
+          DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+        run: |
+          set -euo pipefail
+          if [[ ! -x "$DEVELOPER_DIR/usr/bin/xcodebuild" ]]; then
+            echo "::notice::Runner allocated successfully. Xcode 27.2 is unavailable."
+            echo "Artifact compatibility: unavailable" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          test "$(xcodebuild -version | tail -1)" = 'Build version 27B52'
+          test "$(xcrun --sdk iphoneos --show-sdk-version)" = 27.2
+          xcrun swiftc --version
+          cmake --version
+          ninja --version
+          echo "Artifact compatibility: Xcode 27B52 and iPhoneOS 27.2 present" >> "$GITHUB_STEP_SUMMARY"
