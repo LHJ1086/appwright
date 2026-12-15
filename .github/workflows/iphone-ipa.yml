@@ -1,6 +1,17 @@
 name: iPhone IPA
 
 on:
+  workflow_call:
+    inputs:
+      version_tag:
+        type: string
+        default: v1.0+53
+      legacy_bootstrap_run:
+        type: string
+        default: ''
+      verify_minimal_bootstrap:
+        type: boolean
+        default: false
   workflow_dispatch:
     inputs:
       version_tag:
@@ -19,9 +30,10 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
-  group: iphone-ipa-${{ github.ref }}
+  group: iphone-ipa-${{ github.ref }}${{ inputs.legacy_bootstrap_run != '' && '-legacy-handoff' || '' }}
   cancel-in-progress: false
 
 defaults:
@@ -92,10 +104,74 @@ jobs:
           key: ${{ steps.keys.outputs.llvm }}
           path: work/ci/appwright-device-llvm.tar.gz
 
+  legacy-bootstrap:
+    name: Wait for the existing native bootstrap artifact
+    needs: prepare
+    if: ${{ inputs.legacy_bootstrap_run != '' && needs.prepare.outputs.toolchain_hit != 'true' }}
+    runs-on: ubuntu-slim
+    timeout-minutes: 360
+    outputs:
+      artifact_ready: ${{ steps.wait.outputs.artifact_ready }}
+    steps:
+      - name: Locate the original bootstrap handoff
+        id: wait
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          LEGACY_RUN: ${{ inputs.legacy_bootstrap_run }}
+        run: |
+          [[ "$LEGACY_RUN" =~ ^[0-9]+$ ]]
+          command -v gh >/dev/null || {
+            version=2.106.0
+            curl -fsSL "https://github.com/cli/cli/releases/download/v$version/gh_${version}_linux_amd64.tar.gz" |
+              tar -xz -C "$RUNNER_TEMP"
+            export PATH="$RUNNER_TEMP/gh_${version}_linux_amd64/bin:$PATH"
+          }
+          gh api "repos/$GH_REPO/actions/runs/$LEGACY_RUN" --jq '.path' |
+            grep -Fx .github/workflows/iphone-ipa.yml
+          while :; do
+            artifact=$(gh api "repos/$GH_REPO/actions/runs/$LEGACY_RUN/artifacts" \
+              --jq '.artifacts[] | select(.name == "appwright-native-tools" and (.expired | not)) | .id')
+            if [[ -n "$artifact" ]]; then
+              echo "Using native bootstrap artifact $artifact from run $LEGACY_RUN."
+              echo "artifact_ready=true" >> "$GITHUB_OUTPUT"
+              break
+            fi
+            state=$(gh api "repos/$GH_REPO/actions/runs/$LEGACY_RUN/jobs" \
+              --jq '.jobs[] | select(.name == "Build macOS bootstrap tools") | [.status,.conclusion] | @tsv')
+            if [[ "$state" == completed$'\t'* ]]; then
+              echo "Legacy bootstrap status: $state. Use the native cache or rebuild."
+              echo "artifact_ready=false" >> "$GITHUB_OUTPUT"
+              break
+            fi
+            sleep 60
+          done
+
+  minimal-bootstrap-check:
+    name: Verify the minimal native Swift bootstrap separately
+    if: ${{ inputs.verify_minimal_bootstrap && !github.event.repository.private }}
+    runs-on: xcode-27
+    timeout-minutes: 45
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Build and exercise the three macOS Swift generators
+        run: scripts/check-minimal-swift-bootstrap.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: appwright-minimal-bootstrap-verification
+          path: |
+            work/ci/minimal-swift-bootstrap/diagnostics
+            work/ci/minimal-swift-bootstrap/compatibility-symbols
+          if-no-files-found: error
+          retention-days: 7
+
   native-tools:
     name: Build macOS bootstrap tools
-    needs: prepare
-    if: ${{ needs.prepare.outputs.toolchain_hit != 'true' }}
+    needs: [prepare, legacy-bootstrap]
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && needs.prepare.outputs.toolchain_hit != 'true' && needs.legacy-bootstrap.outputs.artifact_ready != 'true' }}
     runs-on: xcode-27
     timeout-minutes: 360
     steps:
@@ -269,7 +345,8 @@ jobs:
 
   device-swift:
     name: Cross-build Swift and package ToolchainKit
-    needs: [prepare, native-tools, device-llvm, device-cmark]
+    needs: [prepare, legacy-bootstrap, native-tools, device-llvm, device-cmark]
+    if: ${{ !cancelled() && needs.device-llvm.result == 'success' && needs.device-cmark.result == 'success' && (needs.native-tools.result == 'success' || needs.legacy-bootstrap.outputs.artifact_ready == 'true') }}
     runs-on: xcode-27
     timeout-minutes: 360
     steps:
@@ -278,9 +355,21 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          pattern: appwright-@(native-tools|device-llvm|device-cmark)
+          pattern: appwright-device-@(llvm|cmark)
           path: ${{ runner.temp }}
           merge-multiple: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        if: ${{ needs.legacy-bootstrap.outputs.artifact_ready != 'true' }}
+        with:
+          name: appwright-native-tools
+          path: ${{ runner.temp }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        if: ${{ needs.legacy-bootstrap.outputs.artifact_ready == 'true' }}
+        with:
+          name: appwright-native-tools
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.legacy_bootstrap_run }}
+          path: ${{ runner.temp }}
       - name: Build and package the ARM64 toolchain
         run: |
           tar -xzf "$RUNNER_TEMP/appwright-native.tar.gz" work/build/host/swift-macosx-arm64
