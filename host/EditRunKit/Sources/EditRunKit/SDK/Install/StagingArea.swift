@@ -20,9 +20,24 @@ struct StagingArea: Sendable {
     let sdkName: String
     let sdkVersion: String
     let fileSystem: any SDKFileSystem
+    /// A component installed beside its SDK (`testing` → `<name>-<ver>-testing/`); nil for the SDK itself.
+    let component: String?
 
-    var stagingURL: URL { sdkRoot.appendingPathComponent(".staging-\(sdkName)-\(sdkVersion)") }
-    var installURL: URL { sdkRoot.appendingPathComponent("\(sdkName)-\(sdkVersion)") }
+    init(sdkRoot: URL, sdkName: String, sdkVersion: String, fileSystem: any SDKFileSystem, component: String? = nil) {
+        self.sdkRoot = sdkRoot; self.sdkName = sdkName; self.sdkVersion = sdkVersion
+        self.fileSystem = fileSystem; self.component = component
+    }
+
+    static let testingComponent = "testing"
+
+    /// The SDK's Swift Testing component, which lives and dies with it.
+    var testing: StagingArea {
+        StagingArea(sdkRoot: sdkRoot, sdkName: sdkName, sdkVersion: sdkVersion, fileSystem: fileSystem, component: Self.testingComponent)
+    }
+
+    private var dirName: String { "\(sdkName)-\(sdkVersion)" + (component.map { "-\($0)" } ?? "") }
+    var stagingURL: URL { sdkRoot.appendingPathComponent(".staging-\(dirName)") }
+    var installURL: URL { sdkRoot.appendingPathComponent(dirName) }
     private var journalURL: URL { stagingURL.appendingPathComponent(Self.journalName) }
 
     /// Creates the staging dir if needed (keeping what an earlier attempt wrote) and returns it.

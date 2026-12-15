@@ -21,11 +21,14 @@ public struct BuildEnvironment: Equatable, Sendable {
     public let compilerID: String
     /// The folder holding Testing.framework, _Testing_Foundation.framework and lib_TestingInterop.dylib; nil when absent.
     public let testingFrameworksPath: String?
+    /// Testing runtime files outside that folder that a tests build also embeds (the interop dylib in Apple's layout).
+    public let testingSupportPaths: [String]
 
     public init(triple: String, sdk: String, resourceDir: String, moduleCachePath: String,
                 pluginServerPath: String, pluginPath: String,
                 linkPlatform: String, minOS: String, sdkVersion: String, clangRuntime: String,
-                compilerID: String = ToolchainInfo.swiftVersion, testingFrameworksPath: String? = nil) {
+                compilerID: String = ToolchainInfo.swiftVersion, testingFrameworksPath: String? = nil,
+                testingSupportPaths: [String] = []) {
         self.triple = triple; self.sdk = sdk; self.resourceDir = resourceDir
         self.moduleCachePath = moduleCachePath
         self.pluginServerPath = pluginServerPath; self.pluginPath = pluginPath
@@ -33,6 +36,7 @@ public struct BuildEnvironment: Equatable, Sendable {
         self.sdkVersion = sdkVersion; self.clangRuntime = clangRuntime
         self.compilerID = compilerID
         self.testingFrameworksPath = testingFrameworksPath
+        self.testingSupportPaths = testingSupportPaths
     }
 }
 

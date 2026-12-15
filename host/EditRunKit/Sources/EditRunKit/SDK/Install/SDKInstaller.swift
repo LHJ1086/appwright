@@ -15,6 +15,8 @@ public actor SDKInstaller {
     private let progressSink: AsyncStream<Progress>.Continuation
 
     private let loader: SDKIndexLoader
+    /// The SDK's Swift Testing component (guest tests D3); fetched with the SDK, or on its own for an SDK installed before it.
+    private let testingLoader: SDKIndexLoader?
     private let session: any AppleSessionProvider
     private let transport: any RangeTransport
     private let sdkRoot: URL
@@ -25,11 +27,12 @@ public actor SDKInstaller {
     private let toolchain: ToolchainGate
     private var current: Task<Void, Error>?
 
-    init(loader: SDKIndexLoader, session: any AppleSessionProvider, transport: any RangeTransport, sdkRoot: URL,
+    init(loader: SDKIndexLoader, testingLoader: SDKIndexLoader? = nil, session: any AppleSessionProvider, transport: any RangeTransport, sdkRoot: URL,
          freeSpace: any FreeSpaceProvider = VolumeFreeSpace(), fileSystem: any SDKFileSystem = LocalFileSystem(),
          config: SDKDownloadConfig = .platformDefault, xipURL: URL? = nil, toolchain: ToolchainGate = .unguarded) {
         (progress, progressSink) = AsyncStream.makeStream(of: Progress.self, bufferingPolicy: .bufferingNewest(1))
         self.loader = loader
+        self.testingLoader = testingLoader
         self.session = session
         self.transport = transport
         self.sdkRoot = sdkRoot
@@ -41,10 +44,10 @@ public actor SDKInstaller {
     }
 
     /// The production wiring: URLSession Range requests and the volume's free space.
-    public static func live(loader: SDKIndexLoader, session: any AppleSessionProvider, sdkRoot: URL,
+    public static func live(loader: SDKIndexLoader, testingLoader: SDKIndexLoader? = nil, session: any AppleSessionProvider, sdkRoot: URL,
                             config: SDKDownloadConfig = .platformDefault, xipURL: URL? = nil, cookieScope: CookieScope = .appleDownloads,
                             toolchain: ToolchainGate = .unguarded) -> SDKInstaller {
-        SDKInstaller(loader: loader, session: session, transport: URLSessionRangeTransport(cookieScope: cookieScope), sdkRoot: sdkRoot,
+        SDKInstaller(loader: loader, testingLoader: testingLoader, session: session, transport: URLSessionRangeTransport(cookieScope: cookieScope), sdkRoot: sdkRoot,
                      config: config, xipURL: xipURL, toolchain: toolchain)
     }
 
@@ -52,9 +55,10 @@ public actor SDKInstaller {
         StagingArea(sdkRoot: sdkRoot, sdkName: loader.pin.sdkName, sdkVersion: loader.pin.sdkVersion, fileSystem: fileSystem)
     }
 
-    /// Runs (or joins) the install; throws `SDKDownloadError`.
-    public func start() async throws {
-        let task = current ?? Task { try await install() }
+    /// Runs (or joins) the install; throws `SDKDownloadError`. Anything already installed from its pinned index is
+    /// kept unless `refetch` asks for all of it again.
+    public func start(refetch: Bool = false) async throws {
+        let task = current ?? Task { try await install(refetch: refetch) }
         current = task
         defer { current = nil }
         do { try await task.value } catch { throw Self.userError(error) }
@@ -78,6 +82,7 @@ public actor SDKInstaller {
         task?.cancel()
         _ = try? await task?.value
         try area.discard()
+        try area.testing.discard()
         progressSink.finish()
     }
 
@@ -89,6 +94,7 @@ public actor SDKInstaller {
         let ran = toolchain.runExclusive {
             do {
                 try area.trashInstalled()
+                try area.testing.trashInstalled()
                 try area.emptyTrash()
             } catch {
                 failure = error
@@ -101,24 +107,50 @@ public actor SDKInstaller {
     /// Removes replaced SDKs once no build is reading them.
     public func emptyTrashIfIdle() throws { if !toolchain.isBusy() { try area.emptyTrash() } }
 
-    private func install() async throws {
-        let index = try await loadIndex()
-        let area = StagingArea(sdkRoot: sdkRoot, sdkName: index.sdkName, sdkVersion: index.sdkVersion, fileSystem: fileSystem)
-        let plan = FetchPlan.make(index: index, journal: try area.loadJournal())
-        let remaining = plan.reduce(0) { $0 + $1.byteCount }
-        let total = index.totals.downloadBytes
+    /// One component to fetch: its index, where it stages and installs, and the requests still to make.
+    private struct Part {
+        let index: SDKIndex
+        let area: StagingArea
+        let pin: SDKCatalog.Pin
+        let plan: [RangeRequest]
+        var remaining: Int { plan.reduce(0) { $0 + $1.byteCount } }
+    }
+
+    /// The SDK and its Testing component, skipping any already installed from its pinned index, so an SDK installed
+    /// before Testing existed tops up only Testing (D2).
+    private func pendingParts(refetch: Bool) async throws -> [Part] {
+        var parts: [Part] = []
+        for (loader, area) in [(loader, area), testingLoader.map { ($0, area.testing) }].compactMap({ $0 }) {
+            guard try refetch || area.installedManifest()?.indexSHA256 != loader.pin.indexSHA256 else { continue }
+            let index = try await loadIndex(loader)
+            parts.append(Part(index: index, area: area, pin: loader.pin, plan: FetchPlan.make(index: index, journal: try area.loadJournal())))
+        }
+        return parts
+    }
+
+    private func install(refetch: Bool) async throws {
+        let parts = try await pendingParts(refetch: refetch)
+        let total = parts.reduce(0) { $0 + $1.index.totals.downloadBytes }
+        let remaining = parts.reduce(0) { $0 + $1.remaining }
         progressSink.yield(Progress(completedBytes: max(total - remaining, 0), totalBytes: total, phase: .preparing))
         try StorageCheck.ensureSpace(forDownload: remaining, at: sdkRoot, provider: freeSpace)
+        let counter = ProgressCounter(done: max(total - remaining, 0), total: total) { [progressSink] in progressSink.yield($0) }
+        if !parts.isEmpty {
+            let cookie = try await session.downloadCookie()
+            for part in parts { try await fetch(part, cookie: cookie, progress: counter) }
+        }
+        done(total)
+    }
 
+    private func fetch(_ part: Part, cookie: AppleDownloadCookie, progress counter: ProgressCounter) async throws {
+        let (index, area) = (part.index, part.area)
         let recorder = JournalRecorder(try area.loadJournal()) { try? area.saveJournal($0) }
         let writer = try StagingEntryWriter(root: try area.prepare(), onCommitted: { recorder.record($0.path) })
         try writer.createDirectoriesAndSymlinks(index.entries)
-        let cookie = try await session.downloadCookie()
-        let counter = ProgressCounter(done: max(total - remaining, 0), total: total) { [progressSink] in progressSink.yield($0) }
         do {
             let fetcher = RangeFetcher(transport: transport, url: xipURL ?? index.xip.url, concurrency: config.concurrency,
                                        window: config.window, retry: config.retry)
-            try await fetcher.fetch(plan, index: index, cookie: cookie, sink: { writer }, progress: counter.add,
+            try await fetcher.fetch(part.plan, index: index, cookie: cookie, sink: { writer }, progress: counter.add,
                                     resume: { request in
                                         recorder.save()
                                         return FetchPlan.resume(request, index: index, journal: recorder.snapshot())
@@ -129,11 +161,11 @@ public actor SDKInstaller {
             throw error
         }
         recorder.save()
-        try finish(index, area: area, journal: recorder.snapshot())
+        try commit(index, area: area, pin: part.pin, journal: recorder.snapshot())
     }
 
     private func runImport(_ zipURL: URL) async throws -> SliceImportReport {
-        let index = try await loadIndex()
+        let index = try await loadIndex(loader)
         let total = index.totals.installedBytes
         try StorageCheck.ensureSpace(total, at: sdkRoot, provider: freeSpace)
         let zip = try ZipReader(url: zipURL, limits: ZipReader.Limits(index: index))
@@ -144,22 +176,25 @@ public actor SDKInstaller {
         try writer.createDirectoriesAndSymlinks(index.entries)
         let counter = ProgressCounter(done: 0, total: total) { [progressSink] in progressSink.yield($0) }
         let ignored = try SliceZipImporter(index: index).run(zip, into: writer, progress: counter.add)
-        try finish(index, area: area, journal: recorder.snapshot(), total: total)
+        try commit(index, area: area, pin: loader.pin, journal: recorder.snapshot())
+        done(total)
         return SliceImportReport(ignored: ignored)
     }
 
-    private func finish(_ index: SDKIndex, area: StagingArea, journal: InstallJournal, total: Int? = nil) throws {
+    private func commit(_ index: SDKIndex, area: StagingArea, pin: SDKCatalog.Pin, journal: InstallJournal) throws {
         guard Set(index.files.map(\.path)).isSubset(of: journal.completed) else { throw SDKDownloadError.corruptDownload }
-        let total = total ?? index.totals.downloadBytes
-        progressSink.yield(Progress(completedBytes: total, totalBytes: total, phase: .installing))
-        try area.commit(SDKManifest(sdkName: index.sdkName, sdkVersion: index.sdkVersion, indexSHA256: loader.pin.indexSHA256,
+        try area.commit(SDKManifest(sdkName: index.sdkName, sdkVersion: index.sdkVersion, indexSHA256: pin.indexSHA256,
                                     files: index.totals.files, installedBytes: index.totals.installedBytes))
+    }
+
+    private func done(_ total: Int) {
+        progressSink.yield(Progress(completedBytes: total, totalBytes: total, phase: .installing))
         if !toolchain.isBusy() { try? area.emptyTrash() }
         progressSink.yield(Progress(completedBytes: total, totalBytes: total, phase: .installed))
         progressSink.finish()
     }
 
-    private func loadIndex() async throws -> SDKIndex {
+    private func loadIndex(_ loader: SDKIndexLoader) async throws -> SDKIndex {
         do { return try await loader.load() } catch SDKIndexError.unsupportedFormat { throw SDKDownloadError.updateRequired } catch {
             throw SDKDownloadError.indexUnavailable
         }

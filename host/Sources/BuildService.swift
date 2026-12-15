@@ -386,6 +386,7 @@ struct BuildPipeline: Sendable {
     private func testingFrameworks(mode: BuildMode, env: BuildEnvironment, executable: URL) throws -> [URL] {
         guard mode.isTests, let dir = env.testingFrameworksPath.map(URL.init(fileURLWithPath:)) else { return [] }
         let available = try FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)
+            + env.testingSupportPaths.map(URL.init(fileURLWithPath:))
         return try TestingEmbed.items(executable: Data(contentsOf: executable), available: available)
             .sorted { $0.lastPathComponent < $1.lastPathComponent }
     }

@@ -108,6 +108,13 @@ public struct SDKLocator: Sendable {
         return version
     }
 
+    /// The SDK's Swift Testing component, installed beside it from exactly `pin`'s index; nil otherwise.
+    public func testingDirectory(for pin: SDKCatalog.Pin) -> URL? {
+        let dir = StagingArea(sdkRoot: sdkRoot, sdkName: pin.sdkName, sdkVersion: pin.sdkVersion, fileSystem: LocalFileSystem()).testing.installURL
+        guard let found = manifest(in: dir), found.sdkVersion == pin.sdkVersion, found.indexSHA256 == pin.indexSHA256 else { return nil }
+        return dir
+    }
+
     private func manifest(in dir: URL) -> SDKManifest? {
         let url = dir.appendingPathComponent(StagingArea.manifestName)
         return (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode(SDKManifest.self, from: $0) }

@@ -44,8 +44,8 @@ public struct ToolchainLayout: Sendable {
                             moduleCache: URL, compilerID: String) throws -> BuildEnvironment {
         let device = platform == .device
         let res = resources.appendingPathComponent("ResourceDir").path
-        let testingPath: String? = if let projectSDK, case .installed(let dir) = testing(for: platform, projectSDK: projectSDK) {
-            dir.path
+        let testingDir: URL? = if let projectSDK, case .installed(let dir) = testing(for: platform, projectSDK: projectSDK) {
+            dir
         } else { nil }
         return BuildEnvironment(
             triple: device ? "arm64-apple-ios\(minOS)" : "arm64-apple-ios\(minOS)-simulator",
@@ -53,27 +53,42 @@ public struct ToolchainLayout: Sendable {
             pluginServerPath: frameworks.appendingPathComponent("libSwiftInProcPluginServer.dylib").path,
             pluginPath: frameworks.path, linkPlatform: device ? "ios" : "ios-simulator", minOS: minOS, sdkVersion: sdkVersion,
             clangRuntime: "\(res)/\(device ? "libclang_rt.ios.a" : "libclang_rt.iossim.a")", compilerID: compilerID,
-            testingFrameworksPath: testingPath)
+            testingFrameworksPath: testingDir?.path, testingSupportPaths: testingDir.map(Self.testingSupportFiles) ?? [])
     }
 
     /// Swift Testing for a project's SDK. Only the SDK the Testing component belongs to has it: a project on another
     /// SDK is told which one to switch to, and never gets another SDK's runtime. The simulator uses the copy bundled
-    /// in dev builds; on a phone the component is downloaded with its SDK (guest tests step 1a), so until then it
-    /// isn't there.
+    /// in dev builds; a phone uses the component downloaded beside its SDK (guest tests step 1a).
     public func testing(for platform: BuildPlatform, projectSDK: String) -> TestingAvailability {
         guard let pin = testingPin else { return .missing(detail: "this build of Appwright has no test support") }
         guard pin.sdkVersion == projectSDK else {
             return .missing(detail: "this app builds with iOS SDK \(projectSDK), which has no test support; "
                 + "switch it to iOS SDK \(pin.sdkVersion) in Build Settings to run tests")
         }
-        guard platform == .simulator,
-              FileManager.default.fileExists(atPath: testingDirectory.appendingPathComponent("Testing.framework").path)
-        else { return .missing(detail: "test support for iOS SDK \(pin.sdkVersion) isn't installed on this device") }
-        return .installed(testingDirectory)
+        guard platform == .device else {
+            guard FileManager.default.fileExists(atPath: testingDirectory.appendingPathComponent("Testing.framework").path)
+            else { return .missing(detail: "test support for iOS SDK \(pin.sdkVersion) isn't installed on this device") }
+            return .installed(testingDirectory)
+        }
+        guard let root = sdks.testingDirectory(for: pin) else {
+            return .missing(detail: "test support for iOS SDK \(pin.sdkVersion) isn't downloaded yet; "
+                + "download it in Settings > Signing & Runtime > iOS SDK > iOS \(pin.sdkVersion)")
+        }
+        return .installed(root.appendingPathComponent(Self.componentFrameworks))
     }
 
-    /// Spike: Swift Testing's runtime, bundled in simulator builds (scripts/spike/stage-testing.sh). Phase 1 fetches the
-    /// device copy with the SDK.
+    /// Where the downloaded component keeps its frameworks, in Apple's platform layout.
+    static let componentFrameworks = "Library/Frameworks"
+
+    /// Files a tests build embeds from outside the frameworks folder: Apple's layout keeps the interop dylib in
+    /// `usr/lib` beside `Library/`, while the bundled simulator copy is flat and needs none.
+    static func testingSupportFiles(frameworks: URL) -> [String] {
+        let interop = frameworks.deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("usr/lib/lib_TestingInterop.dylib")
+        return FileManager.default.fileExists(atPath: interop.path) ? [interop.path] : []
+    }
+
+    /// Swift Testing's runtime, bundled in simulator builds (scripts/spike/stage-testing.sh); a phone downloads it.
     public static let testingFolder = "Testing"
 
     /// Where Swift Testing's runtime is staged for tests builds (it may be absent).
