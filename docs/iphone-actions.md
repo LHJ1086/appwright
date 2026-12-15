@@ -93,6 +93,8 @@ The [independent cmark run](https://github.com/LHJ1086/appwright/actions/runs/49
 
 The resumed run builds TableGen and iPhone LLVM in sequence on standard macOS runners while #3, iPhone cmark, app input preparation, and the minimal native Swift check can run alongside them. A public standard Linux runner waits for #3's native artifact, leaving the five macOS slots available for builds. iPhone Swift consumes that same-repository artifact, or uses the regular cached native producer if #3 completes without an artifact. The minimal Swift check independently builds and runs the three macOS diagnostic and compatibility tools. Its output stays outside the IPA producer. The run uses `JOBS_N=2`, the existing cache keys and default cache quota, and job timeouts of at most 360 minutes.
 
+The resumed run uploaded the app inputs after 1m 36s, cmark after 2m 16s, and TableGen after 5m 39s of job time. Its iPhone LLVM runner started at 16:43:37 KST. The first isolated minimal check exposed an RTTI mismatch with LLVM. The [isolated retry](https://github.com/LHJ1086/appwright/actions/runs/49490321687) matched LLVM's setting and produced `en.strings`, `en.db`, and the compatibility-symbol list in 4m 45s. The resumed IPA run continues to use the canonical bootstrap handoff from #3.
+
 ## Source and dependency coverage
 
 The file inventory covered all 1,654 tracked paths at the baseline. The dependency review focused on the device build graph and its manifests, scripts and release notes.
@@ -122,7 +124,7 @@ The device build uses the following inputs.
 | iPhone build inputs | [Run 49474233257](https://github.com/LHJ1086/appwright/actions/runs/49474233257) verified OpenSSL, re-tagged the Xcode macro plugins, tested the ARM64 resource assembly with Xcode's own clang headers, generated the Xcode project, and resolved all four remote Swift packages. |
 | Upstream release archive | SHA-256 matched GitHub. ZIP integrity passed and all 35 Mach-O files were thin ARM64 iOS device binaries. This is the maintainer's v1.0+52 IPA. |
 | Local checks | Bash syntax, actionlint with the official runner label registered, patch apply checks against the pinned source files, existing tag-version tests, and 273 Python tests, of which 9 were skipped by the suite |
-| Fork build | [Run 49473714127](https://github.com/LHJ1086/appwright/actions/runs/49473714127) started the cold build. [Run 49475058558](https://github.com/LHJ1086/appwright/actions/runs/49475058558), which includes the corrected IPA verifier, is queued behind it on the same branch. |
+| Fork build | [Run 49473714127](https://github.com/LHJ1086/appwright/actions/runs/49473714127) supplies the original bootstrap to the separately triggered [parallel IPA run](https://github.com/LHJ1086/appwright/actions/runs/49489584911). IPA packaging is pending the compiler artifacts. |
 | iPhone install and execution | Pending a physical iPhone. |
 
 On an iPhone, verify SideStore can re-sign the IPA with both extensions enabled, first launch succeeds, the Apple SDK downloads, and the guest signing certificate imports. Build and launch a SwiftUI template with a macro, deliberately introduce and correct a compiler error, and run a Swift Testing sample. Then verify the installed app works with the N100 powered off. The CI archive check only establishes bundle structure, ARM64 iOS Mach-O platform, resources, and ad hoc signature integrity.
