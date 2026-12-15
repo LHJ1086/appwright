@@ -132,9 +132,11 @@ jobs:
           artifact-ids: '16854584145'
           path: ${{ runner.temp }}
           digest-mismatch: error
-      - name: Test the ChatGPT Responses backend
+      - name: Test ChatGPT Responses, API-key compatibility, and model selection
         timeout-minutes: 25
-        run: swift test --package-path host/EditRunKit --jobs "$JOBS_N" --filter ChatGPTPlanBackendTests
+        run: |
+          swift test --package-path host/EditRunKit --jobs "$JOBS_N" \
+            --filter 'ChatGPTPlanBackendTests|OpenAIChatBackendTests|ModelPickerModelTests|AgentKeyAvailabilityTests'
       - name: Archive and verify the iPhone IPA
         timeout-minutes: 60
         env:
