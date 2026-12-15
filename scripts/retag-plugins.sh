@@ -45,7 +45,13 @@ while :; do
     for dep in $(otool -L "$f" | awk 'NR>1 && $1 ~ /^@rpath\//{print $1}'); do
       name=$(basename "$dep")
       [ -f "$OUT/$name" ] && continue
-      src=$(ls "$HOST/$name" "$PLATHOST/$name" 2>/dev/null | head -1)
+      src=
+      for candidate in "$HOST/$name" "$PLATHOST/$name"; do
+        if [ -f "$candidate" ]; then
+          src=$candidate
+          break
+        fi
+      done
       [ -n "$src" ] || { echo "unresolved $dep (from $(basename "$f"))" >&2; exit 1; }
       cp "$src" "$OUT/"; added=1
     done

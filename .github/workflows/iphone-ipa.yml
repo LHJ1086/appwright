@@ -2,71 +2,247 @@ name: iPhone IPA
 
 on:
   workflow_dispatch:
+    inputs:
+      version_tag:
+        description: Version for the IPA, for example v1.0+53 or s54
+        default: v1.0+53
+        type: string
   push:
     branches: [iphone-ipa-ci]
-    paths: [.github/workflows/iphone-ipa.yml]
+    paths:
+      - .github/workflows/iphone-ipa.yml
+      - patches/**
+      - scripts/build-host.sh
+      - scripts/build-ios.sh
+      - scripts/fetch-toolchain-sources.sh
+      - scripts/package-toolchain.sh
 
 permissions:
   contents: read
 
+concurrency:
+  group: iphone-ipa-${{ github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+  JOBS_N: '2'
+
 jobs:
-  runner:
-    name: Measure the standard Xcode runner
+  prepare:
+    name: Verify Xcode and look up the device toolchain
+    if: ${{ !github.event.repository.private }}
     runs-on: xcode-27
     timeout-minutes: 10
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
-    steps:
-      - name: Measure available resources and verify Xcode
-        run: |
-          set -euo pipefail
-          uname -m
-          sw_vers
-          sysctl hw.ncpu hw.memsize
-          df -h "$GITHUB_WORKSPACE"
-          du -sh /Applications/Xcode*.app /Library/Developer/CoreSimulator/Volumes 2>/dev/null || true
-          xcodebuild -version
-          xcrun --sdk iphoneos --show-sdk-version
-          cmake --version
-          ninja --version
-          command -v xcodegen || true
-          test "$(xcodebuild -version | tail -1)" = 'Build version 27B52'
-          test "$(xcrun --sdk iphoneos --show-sdk-version)" = 27.2
-
-  native-tools:
-    name: Build macOS bootstrap tools
-    needs: runner
-    runs-on: xcode-27
-    timeout-minutes: 360
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
-      JOBS_N: '2'
+    outputs:
+      toolchain_key: ${{ steps.keys.outputs.toolchain }}
+      native_key: ${{ steps.keys.outputs.native }}
+      toolchain_hit: ${{ steps.lookup.outputs.cache-hit }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+      - name: Verify the runner
+        run: |
+          test "$(uname -m)" = arm64
+          sw_vers
+          sysctl hw.ncpu hw.memsize
+          df -h "$GITHUB_WORKSPACE"
+          xcodebuild -version
+          test "$(xcodebuild -version | tail -1)" = 'Build version 27B52'
+          test "$(xcrun --sdk iphoneos --show-sdk-version)" = 27.2
+          cmake --version
+          ninja --version
+      - name: Compute cache keys
+        id: keys
+        env:
+          NATIVE_RECIPE: ${{ hashFiles('scripts/fetch-toolchain-sources.sh', 'scripts/build-host.sh', 'patches/*.patch') }}
+          DEVICE_RECIPE: ${{ hashFiles('scripts/build-ios.sh', 'scripts/package-toolchain.sh', 'host/Toolchain/*') }}
+        run: |
+          tools="$(cmake --version | sed -n '1s/^cmake version //p')-$(ninja --version)"
+          echo "native=appwright-native-v1-27B52-arm64-$tools-$NATIVE_RECIPE" >> "$GITHUB_OUTPUT"
+          echo "toolchain=appwright-ios-v1-27B52-arm64-$tools-$NATIVE_RECIPE-$DEVICE_RECIPE" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        id: lookup
+        with:
+          lookup-only: true
+          key: ${{ steps.keys.outputs.toolchain }}
+          path: |
+            work/dist/ToolchainKit.xcframework
+            work/ci/resource-input
+
+  native-tools:
+    name: Build macOS bootstrap tools
+    needs: prepare
+    if: ${{ needs.prepare.outputs.toolchain_hit != 'true' }}
+    runs-on: xcode-27
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        id: native
+        with:
+          key: ${{ needs.prepare.outputs.native_key }}
+          path: work/ci/appwright-native.tar.gz
       - name: Fetch pinned Swift and LLVM sources
+        if: ${{ steps.native.outputs.cache-hit != 'true' }}
         run: scripts/fetch-toolchain-sources.sh
       - name: Build the native tools
+        if: ${{ steps.native.outputs.cache-hit != 'true' }}
         run: scripts/build-host.sh
-      - name: Collect native executables and Swift libraries
+      - name: Collect native tools
+        if: ${{ steps.native.outputs.cache-hit != 'true' }}
         run: |
-          set -euo pipefail
           host=work/build/host
-          mkdir -p "$RUNNER_TEMP/native/$host/llvm-macosx-arm64/bin"
+          stage="$RUNNER_TEMP/native/$host"
+          mkdir -p "$stage/llvm-macosx-arm64/bin" "$stage/swift-macosx-arm64" work/ci
           for tool in llvm-tblgen clang-tblgen; do
-            cp "$host/llvm-macosx-arm64/bin/$tool" "$RUNNER_TEMP/native/$host/llvm-macosx-arm64/bin/"
+            cp "$host/llvm-macosx-arm64/bin/$tool" "$stage/llvm-macosx-arm64/bin/"
           done
-          mkdir -p "$RUNNER_TEMP/native/$host/swift-macosx-arm64"
           for directory in bin lib; do
-            rsync -a "$host/swift-macosx-arm64/$directory/" "$RUNNER_TEMP/native/$host/swift-macosx-arm64/$directory/"
+            rsync -a "$host/swift-macosx-arm64/$directory/" "$stage/swift-macosx-arm64/$directory/"
           done
-          tar -C "$RUNNER_TEMP/native" -czf "$RUNNER_TEMP/appwright-native.tar.gz" work
-          df -h "$GITHUB_WORKSPACE"
+          tar -C "$RUNNER_TEMP/native" -cf - work | gzip -1 > work/ci/appwright-native.tar.gz
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: appwright-native-tools
-          path: ${{ runner.temp }}/appwright-native.tar.gz
+          path: work/ci/appwright-native.tar.gz
           if-no-files-found: error
           retention-days: 1
+          compression-level: 0
+
+  device-llvm:
+    name: Cross-build LLVM for iPhone
+    needs: native-tools
+    runs-on: xcode-27
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: appwright-native-tools
+          path: ${{ runner.temp }}
+      - name: Fetch sources and build device libraries
+        run: |
+          tar -xzf "$RUNNER_TEMP/appwright-native.tar.gz"
+          rm "$RUNNER_TEMP/appwright-native.tar.gz"
+          scripts/fetch-toolchain-sources.sh
+          scripts/build-ios.sh ios llvm
+          scripts/build-ios.sh ios cmark
+      - name: Collect the device LLVM build with its CMake inputs
+        run: |
+          df -h "$GITHUB_WORKSPACE"
+          tar -cf - work/src work/build | gzip -1 > "$RUNNER_TEMP/appwright-device-llvm.tar.gz"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: appwright-device-llvm
+          path: ${{ runner.temp }}/appwright-device-llvm.tar.gz
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+  device-swift:
+    name: Cross-build Swift and package ToolchainKit
+    needs: [prepare, device-llvm]
+    runs-on: xcode-27
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: appwright-device-llvm
+          path: ${{ runner.temp }}
+      - name: Build and package the ARM64 toolchain
+        run: |
+          tar -xzf "$RUNNER_TEMP/appwright-device-llvm.tar.gz"
+          rm "$RUNNER_TEMP/appwright-device-llvm.tar.gz"
+          grep -Fx "CMAKE_HOME_DIRECTORY:INTERNAL=$PWD/work/src/llvm-project/llvm" work/build/ios/llvm/CMakeCache.txt
+          df -h "$GITHUB_WORKSPACE"
+          scripts/build-ios.sh ios swift
+          scripts/package-toolchain.sh ios
+          mkdir -p work/ci/resource-input/lib
+          cp -R work/build/ios/llvm/lib/clang work/ci/resource-input/lib/
+      - uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          key: ${{ needs.prepare.outputs.toolchain_key }}
+          path: |
+            work/dist/ToolchainKit.xcframework
+            work/ci/resource-input
+      - name: Collect the packaged toolchain
+        run: |
+          tar -cf - work/dist/ToolchainKit.xcframework work/ci/resource-input |
+            gzip -1 > "$RUNNER_TEMP/appwright-toolchain.tar.gz"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: appwright-device-toolchain
+          path: ${{ runner.temp }}/appwright-toolchain.tar.gz
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+  ipa:
+    name: Archive and verify the ARM64 iPhone IPA
+    needs: [prepare, device-swift]
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && (needs.prepare.outputs.toolchain_hit == 'true' || needs.device-swift.result == 'success') }}
+    runs-on: xcode-27
+    timeout-minutes: 60
+    env:
+      VERSION_TAG: ${{ inputs.version_tag || 'v1.0+53' }}
+      BUNDLE_IPHONEOS_SDK: '0'
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        id: toolchain
+        with:
+          key: ${{ needs.prepare.outputs.toolchain_key }}
+          fail-on-cache-miss: ${{ needs.prepare.outputs.toolchain_hit == 'true' }}
+          path: |
+            work/dist/ToolchainKit.xcframework
+            work/ci/resource-input
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        if: ${{ steps.toolchain.outputs.cache-hit != 'true' }}
+        with:
+          name: appwright-device-toolchain
+          path: ${{ runner.temp }}
+      - name: Assemble inputs and archive Appwright
+        env:
+          LLVM_BUILD: ${{ github.workspace }}/work/ci/resource-input
+        run: |
+          if [[ "${{ steps.toolchain.outputs.cache-hit }}" != true ]]; then
+            tar -xzf "$RUNNER_TEMP/appwright-toolchain.tar.gz"
+          fi
+          command -v xcodegen >/dev/null || brew install xcodegen
+          scripts/make-resource-dir.sh ios
+          scripts/retag-plugins.sh ios
+          scripts/build-device-ipa.sh "$VERSION_TAG"
+      - name: Verify IPA contents and record its checksum
+        run: |
+          cd work/dist
+          ipa=(Appwright-*.ipa)
+          test "${#ipa[@]}" -eq 1
+          ../../scripts/verify-device-ipa.sh "${ipa[0]}"
+          shasum -a 256 "${ipa[0]}" > SHA256SUMS
+          cat SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: appwright-iphone-arm64-${{ github.run_id }}
+          path: |
+            work/dist/Appwright-*.ipa
+            work/dist/Appwright-*.sha
+            work/dist/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 14
           compression-level: 0

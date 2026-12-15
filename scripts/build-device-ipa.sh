@@ -26,7 +26,7 @@ rm -rf "$ARCHIVE"
 (cd "$ROOT/host" && "${HEAVY[@]}" xcodebuild -project OnDeviceSwift.xcodeproj -scheme OnDeviceSwift \
   -configuration Release -sdk iphoneos -destination generic/platform=iOS \
   -derivedDataPath "$ROOT/work/build/host-app-device" -archivePath "$ARCHIVE" \
-  archive CODE_SIGNING_ALLOWED=NO \
+  archive CODE_SIGNING_ALLOWED=NO ARCHS=arm64 \
   MARKETING_VERSION="$MARKETING" CURRENT_PROJECT_VERSION="$BUILD") > "$ROOT/work/app-device-archive-$SLUG.log" 2>&1 \
   || { tail -30 "$ROOT/work/app-device-archive-$SLUG.log"; exit 1; }
 "$ROOT/scripts/package-ipa.sh" "$ARCHIVE" "$IPA"
