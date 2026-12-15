@@ -18,6 +18,7 @@ struct SettingsIcon: Equatable {
     static let iosSDK = SettingsIcon(symbol: "shippingbox", color: .blue)
     static let version = SettingsIcon(symbol: "info.circle", color: .gray)
     static let acknowledgements = SettingsIcon(symbol: "doc.text", color: .gray)
+    static let whatsNew = SettingsIcon(symbol: "sparkles", color: .orange)
     static let developer = SettingsIcon(symbol: "hammer", color: .gray)
 
     static func provider(_ provider: ModelProvider) -> SettingsIcon {

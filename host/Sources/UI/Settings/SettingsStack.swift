@@ -14,6 +14,7 @@ enum SettingsDestination: Hashable {
     /// One SDK version's screen, pushed from the list.
     case iosSDKVersion(String)
     case acknowledgements
+    case whatsNew
     case developer
     case buildStatus
 }
@@ -73,6 +74,7 @@ struct SettingsStack: View {
         case .iosSDK: IOSSDKView()
         case .iosSDKVersion(let version): SDKVersionView(version: version)
         case .acknowledgements: AcknowledgementsView()
+        case .whatsNew: WhatsNewHistoryView()
         case .developer:
             if let developer { DeveloperView(env: developer) }
         case .buildStatus:

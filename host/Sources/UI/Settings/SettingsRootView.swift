@@ -124,6 +124,9 @@ struct SettingsRootView: View {
                 SettingsRow(icon: .version, title: "Version", value: Self.version)
             }
             .tint(.primary)
+            NavigationLink(value: SettingsDestination.whatsNew) {
+                SettingsRow(icon: .whatsNew, title: "What's New")
+            }
             NavigationLink(value: SettingsDestination.acknowledgements) {
                 SettingsRow(icon: .acknowledgements, title: "Acknowledgements")
             }

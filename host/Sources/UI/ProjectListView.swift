@@ -70,6 +70,8 @@ protocol ScriptedScenario {
     var opensAddAPIKey: Bool { get }
     /// Import screenshot scenes: a scripted GitHub fetch and what to open.
     var importDemo: ImportDemo? { get }
+    /// What's New screenshot scenes: the entries to show, and whether the launch sheet opens (screenshot scenes only).
+    var whatsNewDemo: (entries: [WhatsNew.Entry], opensSheet: Bool)? { get }
 }
 
 extension ScriptedScenario {
@@ -105,6 +107,7 @@ extension ScriptedScenario {
     var welcomePath: [WelcomeDestination]? { nil }
     var opensAddAPIKey: Bool { false }
     var importDemo: ImportDemo? { nil }
+    var whatsNewDemo: (entries: [WhatsNew.Entry], opensSheet: Bool)? { nil }
 }
 
 /// Dependencies shared by every editor screen. Built once by `EditorRootView`.
