@@ -9,7 +9,7 @@
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 SCENES=(sdk-missing sdk-outdated sdk-downloading sdk-paused sdk-error-session sdk-error-storage sdk-error-import
-        sdk-installed sdk-installed-row sdk-missing-row sdk-list sdk-delete-used sdk-delete-default)
+        sdk-installed sdk-needs-testing sdk-installed-row sdk-missing-row sdk-list sdk-delete-used sdk-delete-default)
 # Plus the missing-SDK sheet Run opens over a project (sdk-missing-project: 27.3 can be downloaded; sdk-missing-uncataloged: 27.0 can't),
 # as settings-<scene>-*.png. Plus the editor without the SDK (Run off, "Get the iOS SDK" strip) as settings-sdk-project-notice-*.png, unless scenes are named.
 NOTICE=1
