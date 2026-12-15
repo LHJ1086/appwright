@@ -162,13 +162,16 @@ struct AgentKit {
     }
 
     /// The `test` tool's handler: a tests build through `model`'s pipeline, run in the tests install slot. Swift
-    /// Testing's runtime is looked up on every call, so it can arrive after the chat started.
+    /// Testing's runtime is the project's own SDK's, looked up on every call (the SDK can change between calls), and
+    /// read from the project the same way `BuildService` reads it.
     @MainActor
-    static func testRunner(model: ProjectBuildModel, testing: URL = BuildPaths.live().toolchain.testingDirectory)
-        -> @MainActor (UUID) -> AgentTestHandler {
-        { projectID in
+    static func testRunner(model: ProjectBuildModel, paths: BuildPaths = .live()) -> @MainActor (UUID) -> AgentTestHandler {
+        let projectsRoot = paths.projectsRoot
+        let locator = ProjectTestingLocator(layout: paths.toolchain, platform: BuildPaths.target.platform,
+                                            projectSDK: { try? ProjectStore(root: projectsRoot).load($0).build.sdkVersion })
+        return { projectID in
             let adapter = AgentTestAdapter(model: model)
-            let run = TestRun(locator: BundledTestingLocator(directory: testing), builder: adapter, launcher: adapter)
+            let run = TestRun(locator: locator, builder: adapter, launcher: adapter)
             return { filter in try await run.run(projectID: projectID, filter: filter) }
         }
     }

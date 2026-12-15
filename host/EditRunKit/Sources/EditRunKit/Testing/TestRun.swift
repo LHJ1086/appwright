@@ -21,18 +21,25 @@ public enum TestingAvailability: Equatable, Sendable {
     }
 }
 
-/// Where Testing comes from. The SDK component (step 1a) plugs in here; until then the host bundles a copy.
+/// Where Testing comes from for one project: its runtime depends on the project's SDK.
 public protocol TestingLocating: Sendable {
-    func locate() -> TestingAvailability
+    func locate(projectID: UUID) async -> TestingAvailability
 }
 
-/// The copy staged into the app's resources (`scripts/stage-testing.sh`, `<resources>/Testing`).
-public struct BundledTestingLocator: TestingLocating {
-    public let directory: URL
-    public init(directory: URL) { self.directory = directory }
-    public func locate() -> TestingAvailability {
-        FileManager.default.fileExists(atPath: directory.appendingPathComponent("Testing.framework").path)
-            ? .installed(directory) : .missing()
+/// The runtime of the project's own SDK (`ToolchainLayout.testing(for:projectSDK:)`); `projectSDK` reads the project's
+/// SDK version from its build settings, nil when the project can't be read.
+public struct ProjectTestingLocator: TestingLocating {
+    let layout: ToolchainLayout
+    let platform: BuildPlatform
+    let projectSDK: @Sendable (UUID) async -> String?
+
+    public init(layout: ToolchainLayout, platform: BuildPlatform, projectSDK: @escaping @Sendable (UUID) async -> String?) {
+        self.layout = layout; self.platform = platform; self.projectSDK = projectSDK
+    }
+
+    public func locate(projectID: UUID) async -> TestingAvailability {
+        guard let sdk = await projectSDK(projectID) else { return .missing(detail: "the project's settings couldn't be read") }
+        return layout.testing(for: platform, projectSDK: sdk)
     }
 }
 
@@ -129,7 +136,7 @@ public struct TestRun<Builder: TestBuilding, Launcher: TestLaunching>: Sendable 
 
     /// Throws only `CancellationError`, after stopping a guest that was running.
     public func run(projectID: UUID, filter: String?) async throws -> TestRunResult {
-        if let reason = locator.locate().unavailableReason { return Self.unavailable(reason) }
+        if let reason = await locator.locate(projectID: projectID).unavailableReason { return Self.unavailable(reason) }
         let guest: Builder.Guest
         switch await builder.buildTests(projectID: projectID) {
         case .built(let built): guest = built

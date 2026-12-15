@@ -27,7 +27,7 @@ import Foundation
 
     struct FakeLocator: TestingLocating {
         let availability: TestingAvailability
-        func locate() -> TestingAvailability { availability }
+        func locate(projectID: UUID) async -> TestingAvailability { availability }
     }
 
     struct FakeBuilder: TestBuilding {
@@ -164,5 +164,23 @@ import Foundation
         let result = try await run(end: end, calls: Calls())
         #expect(result.outcome == .interrupted)
         #expect(result.text == TestRunResult.interruptedText)
+    }
+
+    /// A project on an SDK without Testing is turned away by its own SDK before anything builds.
+    @Test func aProjectWhoseSDKHasNoTestingIsUnavailableBeforeAnyBuild() async throws {
+        let calls = Calls()
+        let pin = SDKCatalog.Pin(sdkName: "iphoneos", sdkVersion: "99.0", indexSHA256: String(repeating: "b", count: 64), resourceName: "t")
+        let layout = ToolchainLayout(resources: URL(fileURLWithPath: "/nonexistent"), frameworks: URL(fileURLWithPath: "/nonexistent"),
+                                     sdks: SDKLocator(sdkRoot: URL(fileURLWithPath: "/nonexistent"), bundleResources: URL(fileURLWithPath: "/nonexistent")),
+                                     testingPin: pin)
+        let project = UUID()
+        let locator = ProjectTestingLocator(layout: layout, platform: .simulator, projectSDK: { $0 == project ? "98.0" : nil })
+        let testRun = TestRun(locator: locator, builder: FakeBuilder(outcome: .built("guest"), calls: calls),
+                              launcher: FakeLauncher(end: TestGuestEnd(kind: .exited(code: 0), events: nil, phases: Self.phases), calls: calls),
+                              sleep: Self.endlessSleep)
+        let result = try await testRun.run(projectID: project, filter: nil)
+        #expect(result.outcome == .unavailable)
+        #expect(result.text.contains("iOS SDK 98.0") && result.text.contains("iOS SDK 99.0"))
+        #expect(await calls.builds == 0)
     }
 }
