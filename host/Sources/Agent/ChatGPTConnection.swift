@@ -31,24 +31,24 @@ final class ChatGPTConnection {
     }
 
     struct CatalogEntry: Decodable, Identifiable {
-        struct Effort: Decodable {
-            let reasoningEffort: String
-            enum CodingKeys: String, CodingKey { case reasoningEffort = "reasoning_effort" }
-        }
+        struct Effort: Decodable { let effort: String }
         let slug: String
         let displayName: String
         let visibility: String
-        let supportedReasoningEfforts: [Effort]?
+        let supportedReasoningLevels: [Effort]?
+        let inputModalities: [String]?
+        let contextWindow: Int?
         var id: String { slug }
-        var efforts: [String] { supportedReasoningEfforts?.map(\.reasoningEffort) ?? [] }
+        var efforts: [String] { supportedReasoningLevels?.map(\.effort) ?? [] }
         enum CodingKeys: String, CodingKey {
             case slug, visibility
-            case displayName = "display_name", supportedReasoningEfforts = "supported_reasoning_efforts"
+            case displayName = "display_name", supportedReasoningLevels = "supported_reasoning_levels"
+            case inputModalities = "input_modalities", contextWindow = "context_window"
         }
         var model: AgentModel {
             let known = ModelMetadataTable.resolve(provider: .openai, id: slug)
-            return AgentModel(provider: .chatgpt, id: slug, displayName: displayName, contextWindow: known.contextWindow,
-                              prices: nil, supportsImages: known.supportsImages,
+            return AgentModel(provider: .chatgpt, id: slug, displayName: displayName, contextWindow: contextWindow ?? known.contextWindow,
+                              prices: nil, supportsImages: inputModalities?.contains("image") ?? known.supportsImages,
                               isReasoning: known.isReasoning || !efforts.isEmpty)
         }
     }
@@ -98,8 +98,8 @@ final class ChatGPTConnection {
         } catch { throw ChatGPTConnectionError.storage }
     }
 
-    func signIn(existing: Account? = nil) async {
-        guard !busy else { return }
+    func signIn(existing: Account? = nil) async -> Bool {
+        guard !busy else { return false }
         busy = true
         message = nil
         defer { busy = false }
@@ -128,8 +128,10 @@ final class ChatGPTConnection {
             stopNetwork()
             catalog = []
             await refreshCatalog()
+            return true
         } catch {
             message = (error as? ChatGPTConnectionError ?? .network).localizedDescription
+            return false
         }
     }
 
@@ -141,6 +143,7 @@ final class ChatGPTConnection {
         defer { busy = false; signingOut = false }
         if let refreshTask { _ = try? await refreshTask.value }
         let refresh = active?.session?.refresh
+        let revoked = if let refresh { await ChatGPTOAuth.revoke(client: account.id, refreshToken: refresh) } else { true }
         var updated = record
         if let index = updated.accounts.firstIndex(where: { $0.id == account.id }) {
             updated.accounts[index].session = nil
@@ -152,7 +155,6 @@ final class ChatGPTConnection {
             record = updated
             stored = false
         }
-        let revoked = if let refresh { await ChatGPTOAuth.revoke(client: account.id, refreshToken: refresh) } else { true }
         message = if !stored { ChatGPTConnectionError.storage.localizedDescription }
                   else if !revoked { ChatGPTConnectionError.revocation.localizedDescription } else { nil }
     }

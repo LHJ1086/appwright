@@ -136,3 +136,17 @@ The device build uses the following inputs.
 | iPhone install and execution | Pending a physical iPhone. |
 
 On an iPhone, verify SideStore can re-sign the IPA with both extensions enabled, first launch succeeds, the Apple SDK downloads, and the guest signing certificate imports. Build and launch a SwiftUI template with a macro, deliberately introduce and correct a compiler error, and run a Swift Testing sample. Then verify the installed app works with the N100 powered off. The CI archive check only establishes bundle structure, ARM64 iOS Mach-O platform, resources, and ad hoc signature integrity.
+
+## ChatGPT plan build and device verification
+
+The [recovery workflow](../.github/workflows/iphone-swift-resume.yml) builds `Appwright-v1.0-54.ipa` on the standard `xcode-27` runner at `JOBS_N=2`. Pushes that change this workflow on `iphone-ipa-ci` reuse ToolchainKit from run `49518503729` and the app inputs from run `49489584911`. GitHub verifies the download digests. The workflow runs the `ChatGPTPlanBackendTests` before packaging and uploads the ARM64 IPA and its SHA-256. The N100 backup contains the input tarballs if GitHub expires the archives. To reproduce on a matching Mac, extract those two tarballs at the repository root and run the resource, archive, and verification commands in the workflow.
+
+Run the following checks on a SideStore-signed iPhone with a ChatGPT account that offers plan use.
+
+1. In **Settings → Providers → ChatGPT**, tap **Continue with ChatGPT**. Sign in at OpenAI, approve plan use, and confirm the Safari callback closes and the plan and account are shown.
+2. Select an account-listed model and one of its reported reasoning levels. Ask the agent to generate and run a SwiftUI project, introduce a compile error, and have the agent correct it. Confirm that output streams and the resulting app launches, with the N100 off.
+3. Relaunch Appwright after access-token expiry. Verify that the saved session refreshes and inference resumes. Connect another account if available and check that the model list follows that account. Sign out, confirm it persists across relaunch, and try signing in again.
+4. Confirm the host Keychain works after SideStore re-signing with both extensions present. Confirm LiveProcess does not have the host credential access group and test a guest Keychain read against the host service on the signed install. While streaming, switch away from Appwright and confirm inference stops.
+5. Run a short turn with an existing API-key provider to check that the app continues to support it.
+
+The OAuth endpoints and model/inference route are described in [OpenAI’s open-source Sign in with ChatGPT documentation](https://developers.openai.com/siwc/token-sharing-open-source). The iPhone callback uses the documented loopback URL with a Safari view. GitHub's archive step cannot verify account access, callback delivery, or the keychain entitlements applied by SideStore.

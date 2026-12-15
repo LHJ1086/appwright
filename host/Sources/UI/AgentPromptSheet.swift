@@ -47,6 +47,9 @@ struct AgentPromptSheet: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("The agent writes a new SwiftUI project, builds it on this iPhone, and fixes compile errors up to 3 times. Then it opens, ready to use.")
                     Text(Self.keyLine(settings.model))
+                    if settings.model?.provider == .chatgpt {
+                        Link("Manage ChatGPT Usage", destination: ChatGPTConnection.usageURL)
+                    }
                 }
             }
         }

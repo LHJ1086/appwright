@@ -4,6 +4,8 @@ import SwiftUI
 struct ChatGPTSettingsView: View {
     let settings: AgentSettingsModel
     @State private var connection = ChatGPTConnection.shared
+    @AppStorage("chatgptPlanWelcomeSeen") private var welcomeSeen = false
+    @State private var showWelcome = false
 
     var body: some View {
         Form {
@@ -65,15 +67,22 @@ struct ChatGPTSettingsView: View {
         .disabled(connection.busy)
         .navigationTitle("ChatGPT")
         .navigationBarTitleDisplayMode(.inline)
+        .alert("You’re using your ChatGPT plan", isPresented: $showWelcome) {
+            Button("Got it") { welcomeSeen = true }
+        } message: {
+            Text("Eligible agent requests using a ChatGPT model count toward your plan. Manage your usage in ChatGPT Settings.")
+        }
         .task { if connection.connected { await connection.refreshCatalog() } }
     }
 
     private func signIn(_ account: ChatGPTConnection.Account? = nil) {
         Task {
-            await connection.signIn(existing: account)
-            if connection.connected, let model = connection.models.first, !settings.canRunAgent {
+            guard await connection.signIn(existing: account) else { return }
+            if let model = connection.models.first, !settings.canRunAgent ||
+                (settings.model?.provider == .chatgpt && !connection.models.contains { $0.id == settings.model?.id }) {
                 settings.select(model)
             }
+            showWelcome = !welcomeSeen
         }
     }
 }

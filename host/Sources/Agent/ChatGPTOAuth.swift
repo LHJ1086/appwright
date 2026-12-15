@@ -181,7 +181,7 @@ enum ChatGPTOAuth {
         }
         guard let tokens = try? JSONDecoder().decode(Tokens.self, from: data),
               tokens.tokenType.lowercased() == "bearer", tokens.expiresIn.isFinite, tokens.expiresIn > 0,
-              !tokens.accessToken.isEmpty, tokens.accessToken.rangeOfCharacter(from: .whitespacesAndNewlines) == nil
+              ClaudeRequest.isWellFormed(tokens.accessToken)
         else { throw ChatGPTConnectionError.callback }
         return tokens
     }

@@ -114,12 +114,15 @@ final class ChatGPTLoopback: NSObject, SFSafariViewControllerDelegate {
             + body
         if result != nil { finished = true; listener.cancel() }
         connection.send(content: Data(reply.utf8), completion: .contentProcessed { [weak self] _ in
-            Task { @MainActor in self?.remove(connection) }
+            Task { @MainActor in
+                guard let self else { connection.cancel(); return }
+                self.remove(connection)
+                if let result {
+                    self.events.continuation.yield(.callback(result, port))
+                    self.events.continuation.finish()
+                }
+            }
         })
-        if let result {
-            events.continuation.yield(.callback(result, port))
-            events.continuation.finish()
-        }
     }
 
     private func remove(_ connection: NWConnection) {
