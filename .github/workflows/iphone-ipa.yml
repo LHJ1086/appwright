@@ -11,11 +11,11 @@ on:
     branches: [iphone-ipa-ci]
     paths:
       - .github/workflows/iphone-ipa.yml
+      - host/**
       - patches/**
-      - scripts/build-host.sh
-      - scripts/build-ios.sh
-      - scripts/fetch-toolchain-sources.sh
-      - scripts/package-toolchain.sh
+      - samples/**
+      - scripts/**
+      - vendor/**
 
 permissions:
   contents: read
@@ -116,6 +116,7 @@ jobs:
           if-no-files-found: error
           retention-days: 1
           compression-level: 0
+          overwrite: true
 
   device-llvm:
     name: Cross-build LLVM for iPhone
@@ -148,6 +149,7 @@ jobs:
           if-no-files-found: error
           retention-days: 1
           compression-level: 0
+          overwrite: true
 
   device-swift:
     name: Cross-build Swift and package ToolchainKit
@@ -189,6 +191,7 @@ jobs:
           if-no-files-found: error
           retention-days: 1
           compression-level: 0
+          overwrite: true
 
   ipa:
     name: Archive and verify the ARM64 iPhone IPA
@@ -219,9 +222,10 @@ jobs:
           path: ${{ runner.temp }}
       - name: Assemble inputs and archive Appwright
         env:
+          TOOLCHAIN_CACHE_HIT: ${{ steps.toolchain.outputs.cache-hit }}
           LLVM_BUILD: ${{ github.workspace }}/work/ci/resource-input
         run: |
-          if [[ "${{ steps.toolchain.outputs.cache-hit }}" != true ]]; then
+          if [[ "$TOOLCHAIN_CACHE_HIT" != true ]]; then
             tar -xzf "$RUNNER_TEMP/appwright-toolchain.tar.gz"
           fi
           command -v xcodegen >/dev/null || brew install xcodegen
@@ -246,3 +250,4 @@ jobs:
           if-no-files-found: error
           retention-days: 14
           compression-level: 0
+          overwrite: true
