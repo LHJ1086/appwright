@@ -1,0 +1,36 @@
+name: iPhone build inputs check
+on:
+  push:
+    branches: [iphone-ipa-input-check]
+permissions:
+  contents: read
+jobs:
+  device-inputs:
+    runs-on: xcode-27
+    timeout-minutes: 20
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Verify pinned OpenSSL and stage Xcode macro plugins
+        run: |
+          set -euo pipefail
+          scripts/fetch-lc-deps.sh
+          xcode-select -p
+          scripts/retag-plugins.sh ios
+      - name: Check the device compiler resource layout
+        run: |
+          set -euo pipefail
+          mkdir -p work/ci/resource-input/lib
+          ln -s "$(dirname "$(xcrun clang -print-resource-dir)")" work/ci/resource-input/lib/clang
+          LLVM_BUILD="$PWD/work/ci/resource-input" scripts/make-resource-dir.sh ios
+      - name: Generate the Xcode project and resolve its packages
+        run: |
+          set -euo pipefail
+          command -v xcodegen >/dev/null || brew install xcodegen
+          cd host
+          xcodegen generate
+          xcodebuild -resolvePackageDependencies -project OnDeviceSwift.xcodeproj -scheme OnDeviceSwift -sdk iphoneos -destination generic/platform=iOS
