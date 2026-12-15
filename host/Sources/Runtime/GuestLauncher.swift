@@ -242,11 +242,14 @@ final class GuestLauncher {
     /// to the run folder as `tests-events.jsonl`) and install, sign and launch times. The guest installs in its own slot
     /// (`BuildMode.testsBundleID`). The time budget is the caller's (`TestRun`), which stops this launch alone: `onLaunchID` hands it the ID for
     /// `stopLaunch`. A launch that replaced it mid-run makes the end `.interrupted`.
+    /// A guest that was running when this launch began is stopped for it, and the end says so (`stoppedRunningApp`).
     func launchTests(guest: GuestPackage, projectID: UUID, runDirectory: URL, filter: String?,
                      onLaunchID: @escaping (Int) -> Void, onStarted: @escaping @Sendable () -> Void) async -> TestGuestEnd {
         let request = LaunchRequest(source: .build, projectID: projectID, bundleId: guest.bundleId, build: guest.buildNumber,
                                     runDirectory: runDirectory, editStartedAt: nil, tapStartedAt: nil,
                                     testRun: GuestTestRun(filter: filter), onStarted: onStarted, onLaunchID: onLaunchID)
+        // One guest runs at a time: a running app (the user's) is stopped to make room for the tests guest.
+        let stoppedRunningApp = runtime.isRunning
         let root = installRoot
         let record = await run(request) {
             do {
@@ -272,7 +275,7 @@ final class GuestLauncher {
         case .launchFailed, .signFailed, .signatureRejected, .certificateMissing, .extensionMissing:
             kind = .launchFailed(final.detail ?? final.outcome.rawValue)
         }
-        return TestGuestEnd(kind: kind, events: events, phases: phases)
+        return TestGuestEnd(kind: kind, events: events, phases: phases, stoppedRunningApp: stoppedRunningApp)
     }
 
     /// Launches an app that is already installed (the Apps home screen): no build, no reinstall. Same preflight, sign

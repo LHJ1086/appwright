@@ -40,6 +40,8 @@ import Foundation
         let end: TestGuestEnd
         /// The guest runs until it is terminated (a hang).
         var hangs = false
+        /// `terminate()` is called but the guest never goes away (exit never confirmed).
+        var ignoresTerminate = false
         let calls: Calls
         let gate = Gate()
         func runTests(_ guest: String, filter: String?, onStarted: @escaping @Sendable () -> Void) async -> TestGuestEnd {
@@ -48,12 +50,27 @@ import Foundation
             if hangs { await gate.wait() }
             return end
         }
-        func terminate() async { await calls.terminated(); await gate.open() }
+        func terminate() async { await calls.terminated(); if !ignoresTerminate { await gate.open() } }
     }
 
-    /// A clock whose sleeps end at once (the budget runs out immediately).
+    /// A clock whose budget sleep ends at once (the budget runs out immediately); the exit grace never runs out.
     static func instantSleep(_ calls: Calls) -> @Sendable (Duration) async throws -> Void {
-        { await calls.slept($0) }
+        { duration in
+            guard duration == TestRun<FakeBuilder, FakeLauncher>.budget else { return try await endlessSleep(duration) }
+            await calls.slept(duration)
+        }
+    }
+
+    /// A clock where every sleep ends at once: the budget and the exit grace both run out.
+    static let allInstantSleep: @Sendable (Duration) async throws -> Void = { _ in }
+
+    /// The events of `tips-full` with every test record removed: what a filter that matches nothing leaves.
+    static func noTestsEvents() throws -> Data {
+        let lines = try TestingFixtures.data("tips-full").split(separator: UInt8(ascii: "\n")).filter { line in
+            let payload = (try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any])?["payload"] as? [String: Any]
+            return payload?["kind"] as? String == "runEnded"
+        }
+        return Data(lines.joined(separator: [UInt8(ascii: "\n")]))
     }
 
     /// A clock whose sleeps never end (the budget never runs out); cancellation ends them.
@@ -182,5 +199,39 @@ import Foundation
         #expect(result.outcome == .unavailable)
         #expect(result.text.contains("iOS SDK 98.0") && result.text.contains("iOS SDK 99.0"))
         #expect(await calls.builds == 0)
+    }
+
+    @Test func aFinishedRunWithNoTestsIsNotAPass() async throws {
+        let end = TestGuestEnd(kind: .exited(code: 0), events: try Self.noTestsEvents(), phases: Self.phases)
+        let result = try await run(end: end, filter: "NoSuchTests", calls: Calls())
+        #expect(result.outcome == .noTests)
+        #expect(result.text == TestRunResult.noTestsText)
+    }
+
+    /// A guest that ignores the kill must not hold the agent's turn forever.
+    @Test func aGuestThatNeverExitsAfterTheBudgetStillResolvesAsTimedOut() async throws {
+        let calls = Calls()
+        let launcher = FakeLauncher(end: TestGuestEnd(kind: .exited(code: nil), events: nil, phases: Self.phases),
+                                    hangs: true, ignoresTerminate: true, calls: calls)
+        let testRun = TestRun(locator: Self.installed, builder: FakeBuilder(outcome: .built("guest"), calls: calls),
+                              launcher: launcher, sleep: Self.allInstantSleep)
+        let result = try await testRun.run(projectID: UUID(), filter: nil)
+        await launcher.gate.open()
+        #expect(result.outcome == .timedOut)
+        #expect(await calls.terminations == 1)
+    }
+
+    @Test func aRunThatStoppedTheUsersAppSaysSo() async throws {
+        let end = TestGuestEnd(kind: .exited(code: 1), events: try TestingFixtures.data("tips-full"), phases: Self.phases,
+                               stoppedRunningApp: true)
+        let result = try await run(end: end, calls: Calls())
+        #expect(result.text.hasSuffix(TestRunResult.stoppedAppText))
+        #expect(TestRunResult.stoppedAppText == "Stopped your running app to run the tests.")
+    }
+
+    @Test func aRunThatLeftTheUsersAppAloneSaysNothing() async throws {
+        let end = TestGuestEnd(kind: .exited(code: 1), events: try TestingFixtures.data("tips-full"), phases: Self.phases)
+        let result = try await run(end: end, calls: Calls())
+        #expect(!result.text.contains("Stopped your running app"))
     }
 }

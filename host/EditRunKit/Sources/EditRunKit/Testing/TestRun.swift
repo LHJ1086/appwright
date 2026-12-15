@@ -79,8 +79,10 @@ public struct TestGuestEnd: Equatable, Sendable {
     public var kind: Kind
     public var events: Data?
     public var phases: TestLaunchPhases
-    public init(kind: Kind, events: Data?, phases: TestLaunchPhases) {
-        self.kind = kind; self.events = events; self.phases = phases
+    /// The launch stopped an app that was running (one guest runs at a time), so the agent can tell the user.
+    public var stoppedRunningApp: Bool
+    public init(kind: Kind, events: Data?, phases: TestLaunchPhases, stoppedRunningApp: Bool = false) {
+        self.kind = kind; self.events = events; self.phases = phases; self.stoppedRunningApp = stoppedRunningApp
     }
 }
 
@@ -95,17 +97,21 @@ public protocol TestLaunching: Sendable {
 }
 
 /// Which of a tests run's racers finished first.
-enum TestRunFinish: Sendable { case ended(TestGuestEnd), budgetSpent }
+enum TestRunFinish: Sendable { case ended(TestGuestEnd), budgetSpent, exitGraceSpent }
 
 public struct TestRunResult: Equatable, Sendable {
     public enum Outcome: String, Codable, Sendable {
         case passed, failed, crashed, unavailable
+        /// The run finished without running a test: a filter that matches nothing, or no tests in `Tests/`.
+        case noTests = "no_tests"
         case timedOut = "timed_out"
         case buildFailed = "build_failed"
         case launchFailed = "launch_failed"
         case interrupted
     }
     public static let interruptedText = "Another launch interrupted the tests before they finished. Run test again."
+    public static let noTestsText = "No tests ran — check the filter or add tests under Tests/."
+    public static let stoppedAppText = "Stopped your running app to run the tests."
     public var outcome: Outcome
     /// What the agent reads (empty for `buildFailed`: the caller reports diagnostics as the build tool does).
     public var text: String
@@ -123,6 +129,8 @@ public struct TestRunResult: Equatable, Sendable {
 public struct TestRun<Builder: TestBuilding, Launcher: TestLaunching>: Sendable where Builder.Guest == Launcher.Guest {
     /// How long the tests may run once the guest has started (install and signing don't count).
     public static var budget: Duration { .seconds(30) }
+    /// How long after the budget kill the run waits for the guest to be gone before it resolves anyway.
+    public static var exitGrace: Duration { .seconds(5) }
 
     let locator: any TestingLocating
     let builder: Builder
@@ -153,35 +161,42 @@ public struct TestRun<Builder: TestBuilding, Launcher: TestLaunching>: Sendable 
         return Self.result(end: end, timedOut: timedOut)
     }
 
-    /// The guest's run raced against the budget, which starts when the guest does. A timeout terminates the guest.
+    /// The guest's run raced against the budget, which starts when the guest does. A timeout terminates the guest; if
+    /// its exit is still not confirmed after `exitGrace`, the run resolves as timed out anyway. The racers are
+    /// unstructured so a guest that never returns can't hold the result back.
     private func runWithinBudget(_ guest: Builder.Guest, filter: String?) async -> (TestGuestEnd, timedOut: Bool) {
         let (started, startedContinuation) = AsyncStream<Void>.makeStream()
-        return await withTaskGroup(of: TestRunFinish?.self) { group in
-            group.addTask { [launcher] in
-                let end = await launcher.runTests(guest, filter: filter) { startedContinuation.yield(); startedContinuation.finish() }
-                startedContinuation.finish()
-                return .ended(end)
-            }
-            group.addTask { [sleep] in
-                var iterator = started.makeAsyncIterator()
-                guard await iterator.next() != nil, (try? await sleep(Self.budget)) != nil, !Task.isCancelled else { return nil }
-                return .budgetSpent
-            }
-            var timedOut = false
-            while let finish = await group.next() {
-                switch finish {
-                case .ended(let end):
-                    group.cancelAll()
-                    return (end, timedOut)
-                case .budgetSpent:
-                    timedOut = true
-                    await launcher.terminate()
-                case nil:
-                    continue
-                }
-            }
-            preconditionFailure("the launch task always finishes")
+        let (finishes, finish) = AsyncStream<TestRunFinish>.makeStream()
+        let launch = Task { [launcher] in
+            let end = await launcher.runTests(guest, filter: filter) { startedContinuation.yield(); startedContinuation.finish() }
+            startedContinuation.finish()
+            finish.yield(.ended(end))
         }
+        let budget = Task { [sleep] in
+            var iterator = started.makeAsyncIterator()
+            guard await iterator.next() != nil, (try? await sleep(Self.budget)) != nil, !Task.isCancelled else { return }
+            finish.yield(.budgetSpent)
+        }
+        var killers: [Task<Void, Never>] = []
+        defer { ([launch, budget] + killers).forEach { $0.cancel() } }
+        var timedOut = false
+        for await next in finishes {
+            switch next {
+            case .ended(let end):
+                return (end, timedOut)
+            case .budgetSpent:
+                timedOut = true
+                killers.append(Task { [launcher] in await launcher.terminate() })
+                killers.append(Task { [sleep] in
+                    guard (try? await sleep(Self.exitGrace)) != nil, !Task.isCancelled else { return }
+                    finish.yield(.exitGraceSpent)
+                })
+            case .exitGraceSpent:
+                return (TestGuestEnd(kind: .exited(code: nil), events: nil, phases: TestLaunchPhases()), true)
+            }
+        }
+        // The stream only ends when this task is cancelled; `run` then throws.
+        return (TestGuestEnd(kind: .interrupted, events: nil, phases: TestLaunchPhases()), timedOut)
     }
 
     static func unavailable(_ reason: String) -> TestRunResult {
@@ -191,7 +206,8 @@ public struct TestRun<Builder: TestBuilding, Launcher: TestLaunching>: Sendable 
     static func result(end: TestGuestEnd, timedOut: Bool) -> TestRunResult {
         let report = end.events.map(TestEventReport.parse) ?? TestEventReport()
         func make(_ outcome: TestRunResult.Outcome, _ text: String) -> TestRunResult {
-            TestRunResult(outcome: outcome, text: text, report: report, phases: end.phases)
+            let note = end.stoppedRunningApp ? "\n" + TestRunResult.stoppedAppText : ""
+            return TestRunResult(outcome: outcome, text: text + note, report: report, phases: end.phases)
         }
         if let error = report.runnerError { return unavailable(error) }
         let where_ = report.runningTest.map { " in \($0)" } ?? ""
@@ -204,7 +220,8 @@ public struct TestRun<Builder: TestBuilding, Launcher: TestLaunching>: Sendable 
             return make(.launchFailed, "The tests couldn't launch: \(reason)")
         case _ where report.didFinish:
             // A finished run stands, whatever happened as the process went away.
-            return make(report.failed == 0 ? .passed : .failed, TestResultText.render(report))
+            if report.failed > 0 { return make(.failed, TestResultText.render(report)) }
+            return report.passed == 0 ? make(.noTests, TestRunResult.noTestsText) : make(.passed, TestResultText.render(report))
         case .interrupted:
             return make(.interrupted, TestRunResult.interruptedText)
         case .exited(code: 2):

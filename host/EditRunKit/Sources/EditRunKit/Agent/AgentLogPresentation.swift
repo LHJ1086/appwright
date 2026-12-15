@@ -335,6 +335,7 @@ public enum AgentLogPresentation {
         let (symbol, tone, title): (String, AgentLogRow.Tone, String) = switch outcome {
         case .passed, .failed:
             failed == 0 ? ("checkmark.diamond.fill", .success, "Ran tests: \(counts)") : ("xmark.diamond.fill", .failure, "Ran tests: \(counts)")
+        case .noTests: ("diamond", .warning, "No tests ran")
         case .timedOut: ("clock.badge.exclamationmark", .failure, "Tests timed out")
         case .crashed: ("exclamationmark.octagon.fill", .failure, "Tests crashed")
         case .launchFailed: ("exclamationmark.octagon.fill", .failure, "Tests didn't launch")
