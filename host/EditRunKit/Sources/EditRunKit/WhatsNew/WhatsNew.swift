@@ -42,6 +42,8 @@ public enum WhatsNew {
                     detail: "Install more than one iOS SDK and choose which one new projects use."),
             Feature(symbol: "slider.horizontal.3", title: "An SDK per project",
                     detail: "Each project keeps its SDK. Change it in the project's Build Settings."),
+            Feature(symbol: "sparkles", title: "iOS 27.3",
+                    detail: "The iOS 27.3 SDK is ready to download."),
         ]),
     ]
 }
