@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # What's New screenshots via the `-whats-new-demo <scene>` scenes (see WhatsNewDemoScenario): the launch sheet with one
-# entry (single) or three (multi), and the Settings history, each in light, dark, and light at AX5 text. The entries
-# are fake and the app's own "last seen build" is never touched.
+# entry (single) or three (multi), the real newest entry (current), and the Settings history, each in light, dark, and light at AX5 text. The entries
+# are fake, except in current, and the app's own "last seen build" is never touched.
 # Writes work/dist/screens/whats-new-<scene>-{light,dark,ax5}.png (or $SHOTS_DIR).
 #
 # usage: sim-whats-new-screens.sh [scene ...]   (default: every scene; expects the Debug app installed on work/sim-udid)
@@ -11,7 +11,7 @@ UDID=$(cat "$ROOT/work/sim-udid")
 BUNDLE=studio.blackpaw.appwright
 SHOTS=${SHOTS_DIR:-"$ROOT/work/dist/screens"}
 SETTLE=${SETTLE:-6}
-SCENES=(single multi history)
+SCENES=(single multi history current)
 [ $# -gt 0 ] && SCENES=("$@")
 mkdir -p "$SHOTS"
 
