@@ -109,6 +109,14 @@ private func makeStore() throws -> (ProjectStore, URL) {
         #expect(!FileManager.default.fileExists(atPath: dir.appendingPathComponent("Data.swift").path))
     }
 
+    /// The tests build writes this name into its source folder; an app file of the same name would be dropped silently.
+    @Test func rejectsTheGeneratedTestMainsName() throws {
+        let (store, _) = try makeStore()
+        let p = try store.create(name: "Reserved")
+        #expect(throws: ProjectStoreError.self) { try store.addFile(p.id, name: BuildMode.testMainFileName) }
+        #expect(throws: ProjectStoreError.self) { try store.addFile(p.id, name: BuildMode.testMainFileName.lowercased()) }
+    }
+
     @Test(arguments: ["Foo.txt", "a/b.swift", "..swift", ".hidden.swift", "x\u{7}.swift", "../x.swift", "", ".swift"])
     func rejectsBadFileNames(name: String) throws {
         let (store, _) = try makeStore()

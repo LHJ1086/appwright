@@ -432,6 +432,8 @@ public struct ProjectStore {
               !name.hasPrefix("."), !name.contains("/"), !name.contains(".."),
               !name.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) })
         else { throw ProjectStoreError.invalidFileName(name) }
+        // The tests build writes its generated main under this name; an app file of it would be dropped silently.
+        if name.caseInsensitiveCompare(BuildMode.testMainFileName) == .orderedSame { throw ProjectStoreError.invalidFileName(name) }
         if existing.contains(where: { $0.caseInsensitiveCompare(name) == .orderedSame }) {
             throw ProjectStoreError.duplicateFileName(name)
         }
