@@ -1,0 +1,34 @@
+name: iPhone IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [iphone-ipa-ci]
+    paths: [.github/workflows/iphone-ipa.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  runner:
+    name: Measure the standard Xcode runner
+    runs-on: xcode-27
+    timeout-minutes: 10
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - name: Measure available resources and verify Xcode
+        run: |
+          set -euo pipefail
+          uname -m
+          sw_vers
+          sysctl hw.ncpu hw.memsize
+          df -h "$GITHUB_WORKSPACE"
+          du -sh /Applications/Xcode*.app /Library/Developer/CoreSimulator/Volumes 2>/dev/null || true
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          cmake --version
+          ninja --version
+          command -v xcodegen || true
+          test "$(xcodebuild -version | tail -1)" = 'Build version 27B52'
+          test "$(xcrun --sdk iphoneos --show-sdk-version)" = 27.2
