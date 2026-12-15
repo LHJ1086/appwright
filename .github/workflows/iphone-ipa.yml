@@ -108,7 +108,7 @@ jobs:
     name: Wait for the existing native bootstrap artifact
     needs: prepare
     if: ${{ inputs.legacy_bootstrap_run != '' && needs.prepare.outputs.toolchain_hit != 'true' }}
-    runs-on: ubuntu-slim
+    runs-on: ubuntu-24.04
     timeout-minutes: 360
     outputs:
       artifact_ready: ${{ steps.wait.outputs.artifact_ready }}
@@ -121,12 +121,6 @@ jobs:
           LEGACY_RUN: ${{ inputs.legacy_bootstrap_run }}
         run: |
           [[ "$LEGACY_RUN" =~ ^[0-9]+$ ]]
-          command -v gh >/dev/null || {
-            version=2.106.0
-            curl -fsSL "https://github.com/cli/cli/releases/download/v$version/gh_${version}_linux_amd64.tar.gz" |
-              tar -xz -C "$RUNNER_TEMP"
-            export PATH="$RUNNER_TEMP/gh_${version}_linux_amd64/bin:$PATH"
-          }
           gh api "repos/$GH_REPO/actions/runs/$LEGACY_RUN" --jq '.path' |
             grep -Fx .github/workflows/iphone-ipa.yml
           while :; do
