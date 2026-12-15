@@ -95,6 +95,14 @@ The resumed run builds TableGen and iPhone LLVM in sequence on standard macOS ru
 
 The resumed run uploaded the app inputs after 1m 36s, cmark after 2m 16s, and TableGen after 5m 39s of job time. Its iPhone LLVM runner started at 16:43:37 KST. The first isolated minimal check exposed an RTTI mismatch with LLVM. The [isolated retry](https://github.com/LHJ1086/appwright/actions/runs/49490321687) matched LLVM's setting and produced `en.strings`, `en.db`, and the compatibility-symbol list in 4m 45s. The resumed IPA run continues to use the canonical bootstrap handoff from #3.
 
+### Recover from hosted runner allocation failures
+
+Both Swift attempts in run `49489584911` ended during hosted runner allocation, before any Swift build step. The completed Bootstrap, iPhone LLVM, cmark, TableGen, and app input artifacts remain from the original runs. Their original ZIPs and extracted tarballs are backed up on the N100 at `/mnt/external/Pi/appwright-artifact-backups/20261215`. The local `manifest.json` records artifact IDs, run IDs, expiry times, and hashes. Run `sha256sum -c SHA256SUMS` from that folder to verify both copies.
+
+The [recovery workflow](../.github/workflows/iphone-swift-resume.yml) downloads the immutable artifacts by ID and checks their GitHub digests. It compares the two TableGen binaries with the copies in the LLVM archive, then builds iPhone Swift and packages ToolchainKit and the IPA on one Xcode runner. An uploaded ToolchainKit checkpoint can also serve an IPA-only retry. [Recovery run 49518503729](https://github.com/LHJ1086/appwright/actions/runs/49518503729) acquired `xcode-27`, verified ARM64, Xcode build 27B52 and iPhoneOS 27.2, and restored the compiler inputs.
+
+The [runner probe](https://github.com/LHJ1086/appwright/actions/runs/49518122708) checks `xcode-27` and `macos-26` separately. The archived ARM64 TableGen executables specify macOS 27.0 as their minimum OS. The standard macOS 26 image lists Xcode 26 releases and iPhoneOS 26 SDKs, which also rule it out for this set of compiler inputs. [macOS 26 ARM64 image inventory](https://github.com/actions/runner-images/blob/main/images/macos/macos-26-arm64-Readme.md)
+
 ## Source and dependency coverage
 
 The file inventory covered all 1,654 tracked paths at the baseline. The dependency review focused on the device build graph and its manifests, scripts and release notes.
@@ -124,7 +132,7 @@ The device build uses the following inputs.
 | iPhone build inputs | [Run 49474233257](https://github.com/LHJ1086/appwright/actions/runs/49474233257) verified OpenSSL, re-tagged the Xcode macro plugins, tested the ARM64 resource assembly with Xcode's own clang headers, generated the Xcode project, and resolved all four remote Swift packages. |
 | Upstream release archive | SHA-256 matched GitHub. ZIP integrity passed and all 35 Mach-O files were thin ARM64 iOS device binaries. This is the maintainer's v1.0+52 IPA. |
 | Local checks | Bash syntax, actionlint with the official runner label registered, patch apply checks against the pinned source files, existing tag-version tests, and 273 Python tests, of which 9 were skipped by the suite |
-| Fork build | [Run 49473714127](https://github.com/LHJ1086/appwright/actions/runs/49473714127) supplies the original bootstrap to the separately triggered [parallel IPA run](https://github.com/LHJ1086/appwright/actions/runs/49489584911). IPA packaging is pending the compiler artifacts. |
+| Fork build | [Swift-only recovery run](https://github.com/LHJ1086/appwright/actions/runs/49518503729) continues from the preserved Bootstrap and iPhone LLVM artifacts. |
 | iPhone install and execution | Pending a physical iPhone. |
 
 On an iPhone, verify SideStore can re-sign the IPA with both extensions enabled, first launch succeeds, the Apple SDK downloads, and the guest signing certificate imports. Build and launch a SwiftUI template with a macro, deliberately introduce and correct a compiler error, and run a Swift Testing sample. Then verify the installed app works with the N100 powered off. The CI archive check only establishes bundle structure, ARM64 iOS Mach-O platform, resources, and ad hoc signature integrity.
