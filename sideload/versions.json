@@ -1,6 +1,15 @@
 [
   {
     "version": "1.0",
+    "buildVersion": "53",
+    "date": "2026-12-15T02:57:53Z",
+    "localizedDescription": "Several iOS SDKs, iOS 27.3, What's New, and Swift Testing tests on device (checkpoint)",
+    "downloadURL": "ipa/Appwright-1.0-53.ipa",
+    "size": 63149950,
+    "minOSVersion": "17.0"
+  },
+  {
+    "version": "1.0",
     "buildVersion": "49",
     "date": "2026-12-13T01:10:47Z",
     "localizedDescription": "Open a .p12 from Files or the share sheet to import it; the certificate picker accepts mislabelled files; iCloud certificates download before import.",
@@ -33,15 +42,6 @@
     "localizedDescription": "Get the iOS SDK from Apple in the app (Settings → Signing & Runtime → iOS SDK) or import it from a Mac. The app is about 12 MB smaller.",
     "downloadURL": "ipa/Appwright-0.42-42.ipa",
     "size": 62096886,
-    "minOSVersion": "17.0"
-  },
-  {
-    "version": "0.41",
-    "buildVersion": "41",
-    "date": "2026-12-10T00:19:56Z",
-    "localizedDescription": "Agent copy no longer names Claude for other providers; chat rows wrap cleanly at the largest text sizes.",
-    "downloadURL": "ipa/Appwright-0.41-41.ipa",
-    "size": 74512560,
     "minOSVersion": "17.0"
   }
 ]
