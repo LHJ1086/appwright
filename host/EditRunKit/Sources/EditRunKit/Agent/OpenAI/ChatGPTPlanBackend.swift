@@ -28,6 +28,11 @@ public struct ChatGPTPlanBackend: AgentBackend {
             request.httpBody = Data(Self.body(model: model, effort: effort, system: system, messages: messages,
                                              tools: tools).serialized().utf8)
             let (response, stream) = try await transport.send(request)
+            if response.statusCode == 403 || response.statusCode == 429 {
+                let data = await BackendFailures.readBody(stream, limit: BackendFailures.maxErrorBodyBytes)
+                let error = try? JSONValue.parse(data)
+                if let mapped = Self.planError(error?["error"]?["code"]?.stringValue) { throw mapped }
+            }
             guard response.statusCode == 200 else { throw await failures.failure(for: response, body: stream) }
 
             var parser = SSEParser()
@@ -46,12 +51,7 @@ public struct ChatGPTPlanBackend: AgentBackend {
                     case "response.failed", "response.incomplete", "error":
                         let code = data["response"]?["error"]?["code"]?.stringValue ?? data["code"]?.stringValue
                         let reason = data["response"]?["incomplete_details"]?["reason"]?.stringValue
-                        if code == "subscription_sharing_usage_limit_exceeded" {
-                            throw AgentError.invalidResponse("Your ChatGPT plan usage limit was reached. Check ChatGPT Settings → Usage.")
-                        }
-                        if code == "subscription_sharing_usage_unavailable" {
-                            throw AgentError.invalidResponse("ChatGPT plan usage is unavailable for this account or request.")
-                        }
+                        if let error = Self.planError(code) { throw error }
                         if reason == "max_output_tokens" {
                             return AgentTurn(content: [], stopReason: .maxTokens, usage: TokenUsage(),
                                              servedModel: model.id, usageMissing: true)
@@ -65,6 +65,17 @@ public struct ChatGPTPlanBackend: AgentBackend {
             throw AgentError.invalidResponse("The ChatGPT plan stream ended before completion.")
         } catch {
             throw failures.mapped(error)
+        }
+    }
+
+    private static func planError(_ code: String?) -> AgentError? {
+        switch code {
+        case "subscription_sharing_usage_limit_exceeded":
+            .invalidResponse("Your ChatGPT plan usage limit was reached. Check ChatGPT Settings → Usage.")
+        case "subscription_sharing_user_not_eligible":
+            .invalidResponse("ChatGPT plan usage is unavailable for this account or workspace.")
+        case "subscription_sharing_usage_unavailable", "subscription_sharing_user_unavailable": .overloaded
+        default: nil
         }
     }
 
@@ -98,14 +109,13 @@ public struct ChatGPTPlanBackend: AgentBackend {
                              "output": message["content"] ?? .string("")])]
         }
         var input: [JSONValue] = []
-        let textType = role == "assistant" ? "output_text" : "input_text"
         var parts: [JSONValue] = []
         if let text = message["content"]?.stringValue, !text.isEmpty {
-            parts.append(.object(["type": .string(textType), "text": .string(text)]))
+            input.append(.object(["role": .string(role), "content": .string(text)]))
         } else if case .array(let items)? = message["content"] {
             for part in items {
                 if let text = part["text"]?.stringValue {
-                    parts.append(.object(["type": .string(textType), "text": .string(text)]))
+                    parts.append(.object(["type": .string("input_text"), "text": .string(text)]))
                 } else if let url = part["image_url"]?["url"]?.stringValue, role == "user" {
                     parts.append(.object(["type": .string("input_image"), "image_url": .string(url), "detail": .string("auto")]))
                 }

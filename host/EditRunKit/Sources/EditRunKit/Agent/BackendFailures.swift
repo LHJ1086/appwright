@@ -54,7 +54,7 @@ struct BackendFailures: Sendable {
         return seconds
     }
 
-    private static func readBody(_ stream: AsyncThrowingStream<Data, Error>, limit: Int) async -> Data {
+    static func readBody(_ stream: AsyncThrowingStream<Data, Error>, limit: Int) async -> Data {
         var body = Data()
         do {
             for try await chunk in stream {
