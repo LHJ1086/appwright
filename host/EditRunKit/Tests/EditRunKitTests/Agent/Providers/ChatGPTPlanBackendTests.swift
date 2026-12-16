@@ -62,7 +62,8 @@ import Testing
 
     @Test func explicitSearchRejectionRetriesOnceWithoutSearch() async throws {
         let denied = #"{"error":{"code":"subscription_sharing_unsupported_capability","param":"tools[1].type"}}"#
-        let events = "data: {\"type\":\"response.completed\",\"response\":{\"output\":[]}}\n\n"
+        let reply = #"{"type":"message","content":[{"type":"output_text","text":"The search tool is unavailable."}]}"#
+        let events = "data: {\"type\":\"response.completed\",\"response\":{\"output\":[\(reply)]}}\n\n"
         let transport = FakeTransport([FakeTransport.status(400, body: denied), FakeTransport.ok(fixture: Data(events.utf8))])
         let backend = ChatGPTPlanBackend(model: model, effort: nil, authorize: { "sentinel" }, transport: transport)
         _ = try await backend.turn(system: "", messages: [], tools: [tool], onDelta: { _ in })
@@ -73,6 +74,50 @@ import Testing
         #expect(tools.count == 1)
         #expect(tools.first?["type"] == .string("namespace"))
         #expect(body["instructions"]?.stringValue?.contains("Web search is unavailable") == true)
+    }
+
+    private let reasoningItem = #"{"type":"reasoning","id":"rs_1","summary":[],"encrypted_content":"encrypted-reasoning-fixture"}"#
+    private let buildCall = #"{"type":"function_call","call_id":"call_1","name":"build","namespace":"appwright","arguments":"{}"}"#
+
+    private func completedEvent(_ items: String) -> FakeTransport.Reply {
+        let event = "data: {\"type\":\"response.completed\",\"response\":{\"output\":[\(items)]}}\n\n"
+        return FakeTransport.ok(fixture: Data(event.utf8))
+    }
+
+    @Test func reasoningOnlyResponseRetriesTheOriginalRequestAndAcceptsAToolCall() async throws {
+        let transport = FakeTransport([completedEvent(reasoningItem), completedEvent(reasoningItem + "," + buildCall)])
+        let backend = ChatGPTPlanBackend(model: model, effort: nil, authorize: { "sentinel" }, transport: transport)
+        let user = AgentMessage(role: .user, content: [.text("want to build camera app")])
+        let turn = try await backend.turn(system: "", messages: [user], tools: [tool], onDelta: { _ in })
+        #expect(turn.stopReason == .toolUse)
+        #expect(transport.requests.count == 2)
+        let requests = try transport.requests.map { request in
+            try JSONValue.parse(String(decoding: #require(request.httpBody), as: UTF8.self))
+        }
+        #expect(requests[0]["input"] == requests[1]["input"])
+        #expect(requests[1]["instructions"]?.stringValue?.contains("Continue the original request") == true)
+    }
+
+    @Test func twoReasoningOnlyResponsesProduceAnActionableError() async {
+        let transport = FakeTransport([completedEvent(reasoningItem), completedEvent(reasoningItem)])
+        let backend = ChatGPTPlanBackend(model: model, effort: nil, authorize: { "sentinel" }, transport: transport)
+        await #expect(throws: AgentError.invalidResponse("ChatGPT completed without returning an answer or an app tool call. Try the request again or choose a different ChatGPT model.")) {
+            try await backend.turn(system: "", messages: [], tools: [tool], onDelta: { _ in })
+        }
+        #expect(transport.requests.count == 2)
+    }
+
+    @Test func encryptedReasoningIsReplayedBeforeItsToolCallAndToolResult() throws {
+        let response = try JSONValue.parse("{\"output\":[\(reasoningItem),\(buildCall)]}")
+        let turn = try ChatGPTPlanBackend.completed(response, modelID: model.id, tools: [tool])
+        let history = [AgentMessage(role: .assistant, content: turn.content),
+                       AgentMessage(role: .user, content: [.toolResult(toolUseID: "call_1", text: "Compiled", isError: false)])]
+        let body = ChatGPTPlanBackend.body(model: model, effort: nil, system: "", messages: history, tools: [tool])
+        guard case .array(let items)? = body["input"], items.count == 3 else { Issue.record("Missing tool history"); return }
+        #expect(items[0] == (try JSONValue.parse(reasoningItem)))
+        #expect(items[1]["type"] == .string("function_call"))
+        #expect(items[2]["type"] == .string("function_call_output"))
+        #expect(items[2]["call_id"] == items[1]["call_id"])
     }
 
     @Test func toolResultsReplayWithTheirOriginalCallID() throws {

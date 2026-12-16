@@ -21,14 +21,27 @@ public struct ChatGPTPlanBackend: AgentBackend {
                      onDelta: @Sendable (AgentDelta) -> Void) async throws -> AgentTurn {
         let token = try await authorize()
         let failures = BackendFailures(apiKey: token, unauthorizedStatuses: [401, 403], overloadedStatuses: [502, 503, 529])
+        var webSearch = true
+        var recoveringEmptyTurn = false
         do {
-            do {
-                return try await requestTurn(system: system, messages: messages, tools: tools, token: token,
-                                             failures: failures, webSearch: true, onDelta: onDelta)
-            } catch SearchError.unavailable {
+            while true {
                 try Task.checkCancellation()
-                return try await requestTurn(system: system, messages: messages, tools: tools, token: token,
-                                             failures: failures, webSearch: false, onDelta: onDelta)
+                let instructions = recoveringEmptyTurn
+                    ? system + "\n\nThe last attempt produced no visible answer or app tool call. Continue the original request now. For app changes, call the appropriate project tool. Otherwise, respond with visible text."
+                    : system
+                do {
+                    let turn = try await requestTurn(system: instructions, messages: messages, tools: tools, token: token,
+                                                     failures: failures, webSearch: webSearch, onDelta: onDelta)
+                    guard turn.stopReason == .endTurn,
+                          AgentMessage(role: .assistant, content: turn.content).replyText == nil else { return turn }
+                    guard !recoveringEmptyTurn else {
+                        throw AgentError.invalidResponse("ChatGPT completed without returning an answer or an app tool call. Try the request again or choose a different ChatGPT model.")
+                    }
+                    recoveringEmptyTurn = true
+                    onDelta(.reset)
+                } catch SearchError.unavailable {
+                    webSearch = false
+                }
             }
         } catch {
             throw failures.mapped(error)
@@ -62,12 +75,16 @@ public struct ChatGPTPlanBackend: AgentBackend {
         guard response.statusCode == 200 else { throw await failures.failure(for: response, body: stream) }
 
         var parser = SSEParser()
+        var streamedText = ""
         for try await chunk in stream {
             for event in parser.feed(chunk) {
                 guard let data = try? JSONValue.parse(event.data), let type = data["type"]?.stringValue else { continue }
                 switch type {
                 case "response.output_text.delta":
-                    if let delta = data["delta"]?.stringValue { onDelta(.text(delta)) }
+                    if let delta = data["delta"]?.stringValue {
+                        streamedText += delta
+                        onDelta(.text(delta))
+                    }
                 case "response.output_item.added":
                     let item = data["item"]
                     if item?["type"]?.stringValue == "function_call", let name = item?["name"]?.stringValue {
@@ -77,7 +94,7 @@ public struct ChatGPTPlanBackend: AgentBackend {
                     }
                 case "response.completed":
                     guard let response = data["response"] else { break }
-                    return try Self.completed(response, modelID: model.id, tools: tools)
+                    return try Self.completed(response, modelID: model.id, tools: tools, streamedText: streamedText)
                 case "response.failed", "response.incomplete", "error":
                     let code = data["response"]?["error"]?["code"]?.stringValue ?? data["code"]?.stringValue
                     let reason = data["response"]?["incomplete_details"]?["reason"]?.stringValue
@@ -117,8 +134,9 @@ public struct ChatGPTPlanBackend: AgentBackend {
     static func body(model: AgentModel, effort: String?, system: String, messages: [AgentMessage],
                      tools: [ToolSpec], webSearch: Bool = true) -> JSONValue {
         let toolNames = Set(tools.map(\.name))
-        let input = messages.flatMap { OpenAIChatRequest.encode($0, images: model.supportsImages) }
-            .flatMap { responsesInput($0, toolNames: toolNames) }
+        let input = messages.flatMap { message in
+            inputItems(message, images: model.supportsImages, toolNames: toolNames)
+        }
         let instructions = webSearch
             ? "Use OpenAI web search when current or unfamiliar public information is needed. Prefer apple_docs for Apple APIs and cite search sources."
             : "Web search is unavailable for this request. Tell the user when a requested search could not be performed."
@@ -142,6 +160,21 @@ public struct ChatGPTPlanBackend: AgentBackend {
         if webSearch { offeredTools.append(.object(["type": .string("web_search")])) }
         if !offeredTools.isEmpty { fields["tools"] = .array(offeredTools) }
         return .object(fields.map { .init(key: $0.key, value: $0.value) })
+    }
+
+    private static func inputItems(_ message: AgentMessage, images: Bool, toolNames: Set<String>) -> [JSONValue] {
+        if message.role == .assistant {
+            return message.content.flatMap { block -> [JSONValue] in
+                if case .opaque(let item) = block, isEncryptedReasoning(item) { return [item] }
+                let single = AgentMessage(role: .assistant, content: [block])
+                return OpenAIChatRequest.encode(single, images: images).flatMap { responsesInput($0, toolNames: toolNames) }
+            }
+        }
+        return OpenAIChatRequest.encode(message, images: images).flatMap { responsesInput($0, toolNames: toolNames) }
+    }
+
+    private static func isEncryptedReasoning(_ item: JSONValue) -> Bool {
+        item["type"]?.stringValue == "reasoning" && item["encrypted_content"]?.stringValue?.isEmpty == false
     }
 
     private static func responsesInput(_ message: JSONValue, toolNames: Set<String>) -> [JSONValue] {
@@ -181,7 +214,7 @@ public struct ChatGPTPlanBackend: AgentBackend {
         return input
     }
 
-    static func completed(_ response: JSONValue, modelID: String, tools: [ToolSpec]) throws -> AgentTurn {
+    static func completed(_ response: JSONValue, modelID: String, tools: [ToolSpec], streamedText: String = "") throws -> AgentTurn {
         guard case .array(let output)? = response["output"] else {
             throw AgentError.invalidResponse("ChatGPT plan response has no output.")
         }
@@ -189,6 +222,8 @@ public struct ChatGPTPlanBackend: AgentBackend {
         var reason: StopReason = .endTurn
         for item in output {
             switch item["type"]?.stringValue {
+            case "reasoning" where isEncryptedReasoning(item):
+                blocks.append(.opaque(item))
             case "message":
                 guard case .array(let parts)? = item["content"] else { continue }
                 for part in parts {
@@ -208,6 +243,10 @@ public struct ChatGPTPlanBackend: AgentBackend {
                 reason = .toolUse
             default: continue
             }
+        }
+        if reason == .endTurn, AgentMessage(role: .assistant, content: blocks).replyText == nil,
+           !streamedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            blocks.append(.text(streamedText))
         }
         let usage = response["usage"]
         let cached = usage?["input_tokens_details"]?["cached_tokens"]?.intValue ?? 0

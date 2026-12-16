@@ -1,6 +1,6 @@
 import Foundation
 
-/// Removes every thinking and redacted_thinking block before `boundary` in the messages sent to the API.
+/// Removes provider reasoning blocks before `boundary` in the messages sent to the API.
 ///
 /// A thinking block's signature binds it to the prefix the model saw when it wrote it. The history compactors stub
 /// earlier requests, which changes that prefix, so an earlier request's thinking can no longer be verified. The API
@@ -21,6 +21,6 @@ enum ThinkingHistoryStripper {
 
     static func isThinking(_ block: ContentBlock) -> Bool {
         guard case .opaque(let value) = block else { return false }
-        return ["thinking", "redacted_thinking"].contains(value["type"]?.stringValue)
+        return ["thinking", "redacted_thinking", "reasoning"].contains(value["type"]?.stringValue)
     }
 }
