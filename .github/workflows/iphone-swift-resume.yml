@@ -32,7 +32,7 @@ jobs:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
       JOBS_N: '2'
       TOOLCHAIN_RUN_ID: ${{ inputs.toolchain_run_id || (github.event_name == 'push' && '49518503729' || '') }}
-      IPA_VERSION: 'v1.0+54'
+      IPA_VERSION: 'v1.0+55'
       BUNDLE_IPHONEOS_SDK: '0'
       HOMEBREW_NO_AUTO_UPDATE: '1'
     steps:
@@ -124,7 +124,18 @@ jobs:
           name: appwright-device-toolchain
           path: ${{ runner.temp }}
           digest-mismatch: error
+      - name: Check whether the original app inputs are still available
+        id: app-inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          expired=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16854584145" --jq .expired)
+          case "$expired" in
+            true|false) echo "expired=$expired" >> "$GITHUB_OUTPUT" ;;
+            *) exit 1 ;;
+          esac
       - name: Download original app inputs
+        if: ${{ steps.app-inputs.outputs.expired == 'false' }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           github-token: ${{ github.token }}
@@ -132,10 +143,17 @@ jobs:
           artifact-ids: '16854584145'
           path: ${{ runner.temp }}
           digest-mismatch: error
+      - name: Prepare app dependencies if the input artifact expired
+        if: ${{ steps.app-inputs.outputs.expired == 'true' }}
+        run: |
+          command -v xcodegen >/dev/null || brew install xcodegen
+          scripts/prepare-device-app-inputs.sh
+          mv work/ci/appwright-app-inputs.tar.gz "$RUNNER_TEMP/"
       - name: Test ChatGPT Responses, API-key compatibility, and model selection
         timeout-minutes: 25
         run: |
-          swift test --package-path host/EditRunKit --jobs "$JOBS_N" \
+          ditto host/EditRunKit "$RUNNER_TEMP/EditRunKit"
+          swift test --package-path "$RUNNER_TEMP/EditRunKit" --jobs "$JOBS_N" \
             --filter 'ChatGPTPlanBackendTests|OpenAIChatBackendTests|ModelPickerModelTests|AgentKeyAvailabilityTests'
       - name: Archive and verify the iPhone IPA
         timeout-minutes: 60
@@ -149,15 +167,15 @@ jobs:
           scripts/make-resource-dir.sh ios
           scripts/build-device-ipa.sh "$IPA_VERSION"
           cd work/dist
-          ../../scripts/verify-device-ipa.sh Appwright-v1.0-54.ipa
-          shasum -a 256 Appwright-v1.0-54.ipa > SHA256SUMS
+          ../../scripts/verify-device-ipa.sh Appwright-v1.0-55.ipa
+          shasum -a 256 Appwright-v1.0-55.ipa > SHA256SUMS
       - name: Upload the verified IPA
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: appwright-iphone-arm64-${{ github.run_id }}
           path: |
-            work/dist/Appwright-v1.0-54.ipa
-            work/dist/Appwright-v1.0-54.sha
+            work/dist/Appwright-v1.0-55.ipa
+            work/dist/Appwright-v1.0-55.sha
             work/dist/SHA256SUMS
           if-no-files-found: error
           retention-days: 14
