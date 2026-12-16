@@ -40,21 +40,36 @@ struct KeychainKeyStore: AgentKeyStoring {
         self.accessGroup = accessGroup
     }
 
-    /// Verify the re-signed app's default group using a temporary item containing no credentials.
+    /// Find the app's own group even when re-signing puts a shared group first.
     static func hostOnly(service: String, account: String) throws -> KeychainKeyStore {
-        guard let bundleID = Bundle.main.bundleIdentifier else { throw ChatGPTConnectionError.storage }
+        guard let bundleID = Bundle.main.bundleIdentifier else { throw ChatGPTConnectionError.storage(nil) }
         let probe = KeychainKeyStore(service: service, account: UUID().uuidString)
-        var query = probe.identity
-        query[kSecValueData as String] = Data()
-        query[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
-        query[kSecReturnAttributes as String] = true
-        var attributes: CFTypeRef?
-        let status = SecItemAdd(query as CFDictionary, &attributes)
-        guard status == errSecSuccess else { throw KeychainError(status: status) }
+        try probe.saveKey("Appwright Keychain access check")
         defer { try? probe.deleteKey() }
-        guard let group = (attributes as? [String: Any])?[kSecAttrAccessGroup as String] as? String,
-              group.hasSuffix("." + bundleID) else { throw ChatGPTConnectionError.storage }
+
+        var search = probe.identity
+        search[kSecReturnAttributes as String] = true
+        var attributes: CFTypeRef?
+        let status = SecItemCopyMatching(search as CFDictionary, &attributes)
+        guard status == errSecSuccess else { throw KeychainError(status: status) }
+        guard let defaultGroup = (attributes as? [String: Any])?[kSecAttrAccessGroup as String] as? String,
+              let group = hostGroup(bundleID: bundleID, defaultGroup: defaultGroup) else {
+            throw ChatGPTConnectionError.storage(nil)
+        }
+        if group != defaultGroup {
+            let privateProbe = KeychainKeyStore(service: service, account: UUID().uuidString, accessGroup: group)
+            try privateProbe.saveKey("Appwright Keychain access check")
+            try privateProbe.deleteKey()
+        }
         return KeychainKeyStore(service: service, account: account, accessGroup: group)
+    }
+
+    private static func hostGroup(bundleID: String, defaultGroup: String) -> String? {
+        guard let separator = defaultGroup.firstIndex(of: ".") else { return nil }
+        let prefix = defaultGroup[..<separator]
+        guard prefix.utf8.count == 10,
+              prefix.utf8.allSatisfy({ (48...57).contains($0) || (65...90).contains($0) }) else { return nil }
+        return "\(prefix).\(bundleID)"
     }
 
     struct KeychainError: LocalizedError {

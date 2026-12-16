@@ -4,7 +4,8 @@ import Foundation
 import Security
 
 enum ChatGPTConnectionError: LocalizedError {
-    case cancelled, callback, identity, permission, signedOut, foregroundOnly, network, revocation, expired, storage
+    case cancelled, callback, identity, permission, signedOut, foregroundOnly, network, revocation, expired
+    case storage(Int32?)
     var errorDescription: String? {
         switch self {
         case .cancelled: "ChatGPT sign-in was cancelled or timed out."
@@ -15,7 +16,9 @@ enum ChatGPTConnectionError: LocalizedError {
         case .foregroundOnly: "Return to Appwright to continue using your ChatGPT plan."
         case .network: "Appwright could not connect to OpenAI. Check your connection and try again."
         case .revocation: "Signed out on this device. To confirm remote removal, disconnect Appwright in ChatGPT settings."
-        case .storage: "Appwright could not update the ChatGPT credentials in Keychain."
+        case .storage(let status):
+            "Appwright could not access its private Keychain for ChatGPT sign-in."
+                + (status.map { " Keychain error \($0)." } ?? " Check the app’s signing configuration.")
         }
     }
 }

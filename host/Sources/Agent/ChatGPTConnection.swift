@@ -74,7 +74,7 @@ final class ChatGPTConnection {
                 record = try JSONDecoder().decode(Record.self, from: Data(text.utf8))
             }
         } catch {
-            message = ChatGPTConnectionError.storage.localizedDescription
+            message = Self.storageError(error).localizedDescription
         }
         backgroundObserver = NotificationCenter.default.addObserver(
             forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
@@ -95,7 +95,11 @@ final class ChatGPTConnection {
             let data = try JSONEncoder().encode(updated)
             try credentialStore().saveKey(String(decoding: data, as: UTF8.self))
             record = updated
-        } catch { throw ChatGPTConnectionError.storage }
+        } catch { throw Self.storageError(error) }
+    }
+
+    private static func storageError(_ error: Error) -> ChatGPTConnectionError {
+        .storage((error as? KeychainKeyStore.KeychainError)?.status)
     }
 
     func signIn(existing: Account? = nil) async -> Bool {
@@ -150,12 +154,12 @@ final class ChatGPTConnection {
         }
         updated.activeID = nil
         catalog = []
-        var stored = true
+        var storageError: ChatGPTConnectionError?
         do { try save(updated) } catch {
             record = updated
-            stored = false
+            storageError = Self.storageError(error)
         }
-        message = if !stored { ChatGPTConnectionError.storage.localizedDescription }
+        message = if let storageError { storageError.localizedDescription }
                   else if !revoked { ChatGPTConnectionError.revocation.localizedDescription } else { nil }
     }
 
@@ -189,7 +193,7 @@ final class ChatGPTConnection {
         guard let account = active else { return }
         var updated = record
         updated.efforts[account.id + "/" + modelID] = value
-        do { try save(updated) } catch { message = ChatGPTConnectionError.storage.localizedDescription }
+        do { try save(updated) } catch { message = Self.storageError(error).localizedDescription }
     }
 
     func makeBackend(model: AgentModel) -> any AgentBackend {
