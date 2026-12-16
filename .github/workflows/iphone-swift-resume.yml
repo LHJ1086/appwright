@@ -32,7 +32,7 @@ jobs:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
       JOBS_N: '2'
       TOOLCHAIN_RUN_ID: ${{ inputs.toolchain_run_id || (github.event_name == 'push' && '49518503729' || '') }}
-      IPA_VERSION: 'v1.0+55'
+      IPA_VERSION: 'v1.0+56'
       BUNDLE_IPHONEOS_SDK: '0'
       HOMEBREW_NO_AUTO_UPDATE: '1'
     steps:
@@ -129,7 +129,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          expired=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16854584145" --jq .expired)
+          expired=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/49489584911/artifacts?per_page=100" \
+            --jq 'all(.artifacts[]; .id != 16854584145 or .expired)')
           case "$expired" in
             true|false) echo "expired=$expired" >> "$GITHUB_OUTPUT" ;;
             *) exit 1 ;;
@@ -167,15 +168,15 @@ jobs:
           scripts/make-resource-dir.sh ios
           scripts/build-device-ipa.sh "$IPA_VERSION"
           cd work/dist
-          ../../scripts/verify-device-ipa.sh Appwright-v1.0-55.ipa
-          shasum -a 256 Appwright-v1.0-55.ipa > SHA256SUMS
+          ../../scripts/verify-device-ipa.sh Appwright-v1.0-56.ipa
+          shasum -a 256 Appwright-v1.0-56.ipa > SHA256SUMS
       - name: Upload the verified IPA
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: appwright-iphone-arm64-${{ github.run_id }}
           path: |
-            work/dist/Appwright-v1.0-55.ipa
-            work/dist/Appwright-v1.0-55.sha
+            work/dist/Appwright-v1.0-56.ipa
+            work/dist/Appwright-v1.0-56.sha
             work/dist/SHA256SUMS
           if-no-files-found: error
           retention-days: 14
