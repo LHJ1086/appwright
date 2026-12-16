@@ -30,7 +30,7 @@ struct ChatGPTSettingsView: View {
                 if connection.busy { ProgressView() }
                 if let message = connection.message { Text(message).foregroundStyle(.secondary) }
             } footer: {
-                Text("Appwright sends your prompts and relevant project content to OpenAI when you use the agent. Usage counts toward your ChatGPT plan. ChatGPT requests run while Appwright is in the foreground.")
+                Text("Appwright sends your prompts and relevant project content to OpenAI when you use the agent. Eligible models can search the web through ChatGPT. Usage counts toward your plan, and requests run while Appwright is in the foreground.")
             }
 
             if connection.connected {

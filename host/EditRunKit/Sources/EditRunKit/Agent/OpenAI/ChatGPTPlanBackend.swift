@@ -3,6 +3,7 @@ import Foundation
 /// The public Responses API with an access token issued to Appwright through Sign in with ChatGPT.
 public struct ChatGPTPlanBackend: AgentBackend {
     private static let namespace = "appwright"
+    private enum SearchError: Error { case unavailable }
     private let model: AgentModel
     private let effort: String?
     private let authorize: @Sendable () async throws -> String
@@ -21,51 +22,85 @@ public struct ChatGPTPlanBackend: AgentBackend {
         let token = try await authorize()
         let failures = BackendFailures(apiKey: token, unauthorizedStatuses: [401, 403], overloadedStatuses: [502, 503, 529])
         do {
-            var request = URLRequest(url: URL(string: "https://api.openai.com/v1/responses")!)
-            request.httpMethod = "POST"
-            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            request.httpBody = Data(Self.body(model: model, effort: effort, system: system, messages: messages,
-                                             tools: tools).serialized().utf8)
-            let (response, stream) = try await transport.send(request)
-            if response.statusCode == 403 || response.statusCode == 429 {
-                let data = await BackendFailures.readBody(stream, limit: BackendFailures.maxErrorBodyBytes)
-                let error = try? JSONValue.parse(data)
-                if let mapped = Self.planError(error?["error"]?["code"]?.stringValue) { throw mapped }
+            do {
+                return try await requestTurn(system: system, messages: messages, tools: tools, token: token,
+                                             failures: failures, webSearch: true, onDelta: onDelta)
+            } catch SearchError.unavailable {
+                try Task.checkCancellation()
+                return try await requestTurn(system: system, messages: messages, tools: tools, token: token,
+                                             failures: failures, webSearch: false, onDelta: onDelta)
             }
-            guard response.statusCode == 200 else { throw await failures.failure(for: response, body: stream) }
-
-            var parser = SSEParser()
-            for try await chunk in stream {
-                for event in parser.feed(chunk) {
-                    guard let data = try? JSONValue.parse(event.data), let type = data["type"]?.stringValue else { continue }
-                    switch type {
-                    case "response.output_text.delta":
-                        if let delta = data["delta"]?.stringValue { onDelta(.text(delta)) }
-                    case "response.output_item.added":
-                        if let item = data["item"], item["type"]?.stringValue == "function_call",
-                           let name = item["name"]?.stringValue { onDelta(.toolStart(name: name)) }
-                    case "response.completed":
-                        guard let response = data["response"] else { break }
-                        return try Self.completed(response, modelID: model.id, tools: tools)
-                    case "response.failed", "response.incomplete", "error":
-                        let code = data["response"]?["error"]?["code"]?.stringValue ?? data["code"]?.stringValue
-                        let reason = data["response"]?["incomplete_details"]?["reason"]?.stringValue
-                        if let error = Self.planError(code) { throw error }
-                        if reason == "max_output_tokens" {
-                            return AgentTurn(content: [], stopReason: .maxTokens, usage: TokenUsage(),
-                                             servedModel: model.id, usageMissing: true)
-                        }
-                        throw AgentError.invalidResponse("The ChatGPT plan response did not complete.")
-                    default: break
-                    }
-                }
-            }
-            try Task.checkCancellation()
-            throw AgentError.invalidResponse("The ChatGPT plan stream ended before completion.")
         } catch {
             throw failures.mapped(error)
         }
+    }
+
+    private func requestTurn(system: String, messages: [AgentMessage], tools: [ToolSpec], token: String,
+                             failures: BackendFailures, webSearch: Bool,
+                             onDelta: @Sendable (AgentDelta) -> Void) async throws -> AgentTurn {
+        var request = URLRequest(url: URL(string: "https://api.openai.com/v1/responses")!)
+        request.httpMethod = "POST"
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = Data(Self.body(model: model, effort: effort, system: system, messages: messages,
+                                         tools: tools, webSearch: webSearch).serialized().utf8)
+        let (response, stream) = try await transport.send(request)
+        if [400, 403, 429].contains(response.statusCode) {
+            let data = await BackendFailures.readBody(stream, limit: BackendFailures.maxErrorBodyBytes + token.utf8.count)
+            let error = (try? JSONValue.parse(data))?["error"]
+            if let mapped = Self.planError(error?["code"]?.stringValue) { throw mapped }
+            let webIndex = tools.contains { $0.name != AgentTools.webSearchName } ? 1 : 0
+            if webSearch, response.statusCode != 429, Self.rejectedSearch(error, index: webIndex) {
+                throw SearchError.unavailable
+            }
+            let buffered = AsyncThrowingStream<Data, Error> { continuation in
+                continuation.yield(data)
+                continuation.finish()
+            }
+            throw await failures.failure(for: response, body: buffered)
+        }
+        guard response.statusCode == 200 else { throw await failures.failure(for: response, body: stream) }
+
+        var parser = SSEParser()
+        for try await chunk in stream {
+            for event in parser.feed(chunk) {
+                guard let data = try? JSONValue.parse(event.data), let type = data["type"]?.stringValue else { continue }
+                switch type {
+                case "response.output_text.delta":
+                    if let delta = data["delta"]?.stringValue { onDelta(.text(delta)) }
+                case "response.output_item.added":
+                    let item = data["item"]
+                    if item?["type"]?.stringValue == "function_call", let name = item?["name"]?.stringValue {
+                        onDelta(.toolStart(name: name))
+                    } else if item?["type"]?.stringValue == "web_search_call" {
+                        onDelta(.toolStart(name: AgentTools.webSearchName))
+                    }
+                case "response.completed":
+                    guard let response = data["response"] else { break }
+                    return try Self.completed(response, modelID: model.id, tools: tools)
+                case "response.failed", "response.incomplete", "error":
+                    let code = data["response"]?["error"]?["code"]?.stringValue ?? data["code"]?.stringValue
+                    let reason = data["response"]?["incomplete_details"]?["reason"]?.stringValue
+                    if let error = Self.planError(code) { throw error }
+                    if reason == "max_output_tokens" {
+                        return AgentTurn(content: [], stopReason: .maxTokens, usage: TokenUsage(),
+                                         servedModel: model.id, usageMissing: true)
+                    }
+                    throw AgentError.invalidResponse("The ChatGPT plan response did not complete.")
+                default: break
+                }
+            }
+        }
+        try Task.checkCancellation()
+        throw AgentError.invalidResponse("The ChatGPT plan stream ended before completion.")
+    }
+
+    private static func rejectedSearch(_ error: JSONValue?, index: Int) -> Bool {
+        guard let code = error?["code"]?.stringValue,
+              ["subscription_sharing_unsupported_capability", "unsupported_tool", "unsupported_value"].contains(code),
+              let param = error?["param"]?.stringValue else { return false }
+        let paths = ["tools[\(index)]", "tools.\(index)"]
+        return param == "web_search" || paths.contains { param == $0 || param.hasPrefix($0 + ".") }
     }
 
     private static func planError(_ code: String?) -> AgentError? {
@@ -80,25 +115,32 @@ public struct ChatGPTPlanBackend: AgentBackend {
     }
 
     static func body(model: AgentModel, effort: String?, system: String, messages: [AgentMessage],
-                     tools: [ToolSpec]) -> JSONValue {
+                     tools: [ToolSpec], webSearch: Bool = true) -> JSONValue {
         let toolNames = Set(tools.map(\.name))
         let input = messages.flatMap { OpenAIChatRequest.encode($0, images: model.supportsImages) }
             .flatMap { responsesInput($0, toolNames: toolNames) }
+        let instructions = webSearch
+            ? "Use OpenAI web search when current or unfamiliar public information is needed. Prefer apple_docs for Apple APIs and cite search sources."
+            : "Web search is unavailable for this request. Tell the user when a requested search could not be performed."
         var fields: [String: JSONValue] = [
-            "model": .string(model.id), "instructions": .string(system), "input": .array(input),
+            "model": .string(model.id), "instructions": .string(system + "\n\n" + instructions), "input": .array(input),
             "store": .bool(false), "stream": .bool(true)
         ]
         if let effort { fields["reasoning"] = .object(["effort": .string(effort)]) }
-        if !tools.isEmpty {
-            fields["tools"] = .array([.object([
+        let localTools = tools.filter { $0.name != AgentTools.webSearchName }
+        var offeredTools: [JSONValue] = []
+        if !localTools.isEmpty {
+            offeredTools.append(.object([
                 "type": .string("namespace"), "name": .string(namespace),
                 "description": .string("Appwright's tools for the open project"),
-                "tools": .array(tools.map { .object([
+                "tools": .array(localTools.map { .object([
                     "type": .string("function"), "name": .string($0.name), "description": .string($0.description),
                     "parameters": $0.inputSchema, "strict": .bool(false)
                 ]) })
-            ])])
+            ]))
         }
+        if webSearch { offeredTools.append(.object(["type": .string("web_search")])) }
+        if !offeredTools.isEmpty { fields["tools"] = .array(offeredTools) }
         return .object(fields.map { .init(key: $0.key, value: $0.value) })
     }
 
@@ -150,7 +192,7 @@ public struct ChatGPTPlanBackend: AgentBackend {
             case "message":
                 guard case .array(let parts)? = item["content"] else { continue }
                 for part in parts {
-                    if let text = part["text"]?.stringValue { blocks.append(.text(text)) }
+                    if let text = part["text"]?.stringValue { blocks.append(.text(withCitations(text, part["annotations"]))) }
                     if let refusal = part["refusal"]?.stringValue {
                         blocks.append(.text(refusal))
                         reason = .refusal(category: nil)
@@ -158,6 +200,7 @@ public struct ChatGPTPlanBackend: AgentBackend {
                 }
             case "function_call":
                 guard let id = item["call_id"]?.stringValue, let name = item["name"]?.stringValue,
+                      name != AgentTools.webSearchName,
                       let raw = item["arguments"]?.stringValue, tools.contains(where: { $0.name == name }) else {
                     throw AgentError.invalidResponse("The ChatGPT plan response returned an unknown or incomplete tool call.")
                 }
@@ -172,5 +215,27 @@ public struct ChatGPTPlanBackend: AgentBackend {
         return AgentTurn(content: blocks, stopReason: reason,
                          usage: TokenUsage(input: input, output: usage?["output_tokens"]?.intValue ?? 0, cacheRead: cached),
                          servedModel: response["model"]?.stringValue ?? modelID, usageMissing: usage == nil)
+    }
+
+    private static func withCitations(_ text: String, _ annotations: JSONValue?) -> String {
+        guard case .array(let annotations)? = annotations else { return text }
+        let length = text.unicodeScalars.count
+        let citations = annotations.compactMap { annotation -> (offset: Int, url: String)? in
+            guard annotation["type"]?.stringValue == "url_citation", let raw = annotation["url"]?.stringValue,
+                  let url = URL(string: raw), let scheme = url.scheme?.lowercased(), ["https", "http"].contains(scheme),
+                  let host = url.host, !host.isEmpty else { return nil }
+            let end = annotation["end_index"]?.intValue ?? length
+            return (end > 0 && end <= length ? end : length, url.absoluteString)
+        }.sorted { $0.offset < $1.offset }
+        var rendered = ""
+        var cursor = text.unicodeScalars.startIndex
+        var offset = 0
+        for (number, citation) in citations.enumerated() {
+            let end = text.unicodeScalars.index(cursor, offsetBy: citation.offset - offset)
+            rendered += String(text.unicodeScalars[cursor..<end]) + " [\(number + 1)](<\(citation.url)>)"
+            cursor = end
+            offset = citation.offset
+        }
+        return rendered + String(text.unicodeScalars[cursor...])
     }
 }

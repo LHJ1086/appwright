@@ -106,7 +106,7 @@ The agent edits your project, builds it, reads the compiler errors and tries aga
   - A custom server you run, such as Ollama, LM Studio, vLLM or LiteLLM
 - **Keys stay in the Keychain** of this iPhone, readable only while it is unlocked. A key is sent only to its provider's host.
 - Add keys in Settings, or from the prompt the first time you start the agent.
-- The agent can read web pages. It can search the web if you add your own [Brave Search](https://brave.com/search/api/) key.
+- The agent can read web pages. ChatGPT models can search through OpenAI when the model and account allow it. Other providers can search with your own [Brave Search](https://brave.com/search/api/) key.
 - Your prompts and project code go to the provider you pick, under that provider's terms. See the [privacy policy](PRIVACY.md).
 
 ## Building from source

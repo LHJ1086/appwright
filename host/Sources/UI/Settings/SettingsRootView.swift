@@ -94,7 +94,7 @@ struct SettingsRootView: View {
     private var toolsSection: some View {
         Section {
             NavigationLink(value: SettingsDestination.key(.braveSearch)) {
-                SettingsRow(icon: .webSearch, title: "Web Search", status: .webSearch(hasKey: settings.hasSearchKey))
+                SettingsRow(icon: .webSearch, title: "Brave Search", status: .webSearch(hasKey: settings.hasSearchKey))
             }
         }
     }

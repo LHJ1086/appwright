@@ -37,6 +37,42 @@ import Testing
         }
         #expect(namespace["type"] == .string("namespace"))
         #expect(namespace["name"] == .string("appwright"))
+        #expect(tools.last?["type"] == .string("web_search"))
+    }
+
+    @Test func nativeSearchUsesClickableCitationsAndExcludesBrave() async throws {
+        let events = """
+        data: {"type":"response.output_item.added","item":{"type":"web_search_call"}}
+
+        data: {"type":"response.completed","response":{"output":[{"type":"web_search_call"},{"type":"message","content":[{"type":"output_text","text":"찾았습니다. 확인하세요.","annotations":[{"type":"url_citation","end_index":6,"url":"https://example.com/source"},{"type":"url_citation","end_index":7,"url":"appwright://ignored"}]}]}]}}
+
+        """
+        let transport = FakeTransport([FakeTransport.ok(fixture: Data((events + "\n").utf8))])
+        let backend = ChatGPTPlanBackend(model: model, effort: nil, authorize: { "sentinel" }, transport: transport)
+        let brave = ToolSpec(name: "web_search", description: "Local search", inputSchema: .object([]))
+        let deltas = Box<[AgentDelta]>([])
+        let turn = try await backend.turn(system: "", messages: [], tools: [brave]) { delta in deltas.mutate { $0.append(delta) } }
+        #expect(turn.stopReason == .endTurn)
+        #expect(turn.content == [.text("찾았습니다. [1](<https://example.com/source>) 확인하세요.")])
+        #expect(deltas.value == [.toolStart(name: "web_search")])
+        let request = try #require(transport.requests.first)
+        let body = try JSONValue.parse(String(decoding: #require(request.httpBody), as: UTF8.self))
+        #expect(body["tools"] == .array([.object(["type": .string("web_search")])]))
+    }
+
+    @Test func explicitSearchRejectionRetriesOnceWithoutSearch() async throws {
+        let denied = #"{"error":{"code":"subscription_sharing_unsupported_capability","param":"tools[1].type"}}"#
+        let events = "data: {\"type\":\"response.completed\",\"response\":{\"output\":[]}}\n\n"
+        let transport = FakeTransport([FakeTransport.status(400, body: denied), FakeTransport.ok(fixture: Data(events.utf8))])
+        let backend = ChatGPTPlanBackend(model: model, effort: nil, authorize: { "sentinel" }, transport: transport)
+        _ = try await backend.turn(system: "", messages: [], tools: [tool], onDelta: { _ in })
+        #expect(transport.requests.count == 2)
+        let retry = try #require(transport.requests.last)
+        let body = try JSONValue.parse(String(decoding: #require(retry.httpBody), as: UTF8.self))
+        guard case .array(let tools)? = body["tools"] else { Issue.record("Missing app tools"); return }
+        #expect(tools.count == 1)
+        #expect(tools.first?["type"] == .string("namespace"))
+        #expect(body["instructions"]?.stringValue?.contains("Web search is unavailable") == true)
     }
 
     @Test func toolResultsReplayWithTheirOriginalCallID() throws {
